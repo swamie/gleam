@@ -1,0 +1,19 @@
+[package]
+name = "gleam-scanners"
+description = "Finds installed games from Steam, Epic Games, Battle.net, Riot Games and plain folders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gleam-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"

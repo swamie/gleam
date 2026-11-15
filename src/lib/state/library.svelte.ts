@@ -1,0 +1,203 @@
+// The game library: data from the backend plus search, filters, sort and
+// selection. Components read from `library` and call its methods.
+
+import { SvelteSet } from 'svelte/reactivity';
+import { api } from '$lib/api';
+import type { Game, Source } from '$lib/types';
+import { ui } from './ui.svelte';
+
+export type SortKey = 'name' | 'lastPlayed' | 'playtime' | 'added';
+
+export const SORT_LABELS: Record<SortKey, string> = {
+	name: 'Name',
+	lastPlayed: 'Last played',
+	playtime: 'Most played',
+	added: 'Recently added'
+};
+
+export const SOURCE_ORDER: Source[] = ['steam', 'epic', 'battlenet', 'riot', 'standalone'];
+
+const SELECTED_KEY = 'gleam.selectedGame';
+const SORT_KEY = 'gleam.sort';
+/** How long "Starting…" may show before we give up waiting for `running`. */
+const STARTING_TIMEOUT_MS = 10_000;
+
+function readStorage(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function writeStorage(key: string, value: string | null) {
+	try {
+		if (value == null) localStorage.removeItem(key);
+		else localStorage.setItem(key, value);
+	} catch {
+		/* storage unavailable: selection just isn't remembered */
+	}
+}
+
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+function fold(s: string): string {
+	return s
+		.normalize('NFD')
+		.replace(/[̀-ͯ]/g, '')
+		.toLowerCase();
+}
+
+function compare(sort: SortKey): (a: Game, b: Game) => number {
+	const byName = (a: Game, b: Game) => collator.compare(a.name, b.name);
+	switch (sort) {
+		case 'lastPlayed':
+			return (a, b) => (b.lastPlayed ?? -1) - (a.lastPlayed ?? -1) || byName(a, b);
+		case 'playtime':
+			return (a, b) => b.playtimeSecs - a.playtimeSecs || byName(a, b);
+		case 'added':
+			return (a, b) => b.addedAt - a.addedAt || byName(a, b);
+		default:
+			return byName;
+	}
+}
+
+class LibraryStore {
+	games = $state<Game[]>([]);
+	loaded = $state(false);
+	loadError = $state<string | null>(null);
+	selectedId = $state<string | null>(readStorage(SELECTED_KEY));
+	query = $state('');
+	sources = new SvelteSet<Source>();
+	sort = $state<SortKey>((readStorage(SORT_KEY) as SortKey | null) ?? 'name');
+	/** Games whose launch was requested and which are not running yet. */
+	starting = new SvelteSet<string>();
+	/** Ticks once a minute so "Today"/"Yesterday" stay correct. */
+	now = $state(Date.now());
+
+	counts = $derived.by(() => {
+		const c: Record<Source, number> = { steam: 0, epic: 0, battlenet: 0, riot: 0, standalone: 0 };
+		for (const g of this.games) c[g.source]++;
+		return c;
+	});
+
+	filtering = $derived(this.sources.size > 0 || this.query.trim() !== '');
+
+	visible = $derived.by(() => {
+		const q = fold(this.query.trim());
+		const sources = this.sources;
+		const list = this.games.filter(
+			(g) => (sources.size === 0 || sources.has(g.source)) && (q === '' || fold(g.name).includes(q))
+		);
+		return list.sort(compare(this.sort));
+	});
+
+	selected = $derived(this.visible.find((g) => g.id === this.selectedId) ?? null);
+
+	#startTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+	select(id: string | null) {
+		this.selectedId = id;
+		writeStorage(SELECTED_KEY, id);
+	}
+
+	setSort(sort: SortKey) {
+		this.sort = sort;
+		writeStorage(SORT_KEY, sort);
+	}
+
+	toggleSource(source: Source) {
+		if (this.sources.has(source)) this.sources.delete(source);
+		else this.sources.add(source);
+	}
+
+	showOnly(source: Source) {
+		this.sources.clear();
+		this.sources.add(source);
+	}
+
+	clearFilters() {
+		this.sources.clear();
+		this.query = '';
+	}
+
+	/** Keeps a valid selection when the visible list changes. */
+	reconcileSelection() {
+		const vis = this.visible;
+		if (vis.length === 0) return;
+		if (!vis.some((g) => g.id === this.selectedId)) this.select(vis[0].id);
+	}
+
+	/** Replaces the whole list; if the selected game vanished, selects its neighbour. */
+	setGames(next: Game[]) {
+		const before = this.visible;
+		const idx = before.findIndex((g) => g.id === this.selectedId);
+		this.games = next;
+		if (this.selectedId && next.some((g) => g.id === this.selectedId)) return;
+		const after = this.visible;
+		if (after.length === 0) return;
+		const pick = after[Math.min(Math.max(idx, 0), after.length - 1)];
+		this.select(pick.id);
+	}
+
+	/** Replaces one game in place. */
+	updateGame(game: Game) {
+		const i = this.games.findIndex((g) => g.id === game.id);
+		if (i >= 0) this.games[i] = game;
+		if (game.running) this.#clearStarting(game.id);
+	}
+
+	async refresh(): Promise<void> {
+		try {
+			this.setGames(await api.getGames());
+			this.loadError = null;
+		} catch (e) {
+			this.loadError = typeof e === 'string' ? e : 'Could not load the library';
+			ui.error(e);
+		} finally {
+			this.loaded = true;
+		}
+	}
+
+	/** Loads the library and subscribes to backend events. Returns a cleanup. */
+	init(): () => void {
+		let disposed = false;
+		const unsubs: Array<() => void> = [];
+		const keep = (p: Promise<() => void>) =>
+			p.then((u) => (disposed ? u() : unsubs.push(u))).catch((e) => ui.error(e));
+		keep(api.onGamesChanged(() => void this.refresh()));
+		keep(api.onGameUpdated((g) => this.updateGame(g)));
+		void this.refresh();
+		const tick = setInterval(() => (this.now = Date.now()), 60_000);
+		return () => {
+			disposed = true;
+			clearInterval(tick);
+			unsubs.forEach((u) => u());
+		};
+	}
+
+	#clearStarting(id: string) {
+		this.starting.delete(id);
+		const t = this.#startTimers.get(id);
+		if (t) clearTimeout(t);
+		this.#startTimers.delete(id);
+	}
+
+	async play(game: Game): Promise<void> {
+		if (game.running || this.starting.has(game.id)) return;
+		this.starting.add(game.id);
+		try {
+			await api.launchGame(game.id);
+			// Wait for the backend to report the game running, but never forever.
+			this.#startTimers.set(
+				game.id,
+				setTimeout(() => this.#clearStarting(game.id), STARTING_TIMEOUT_MS)
+			);
+		} catch (e) {
+			this.#clearStarting(game.id);
+			ui.error(e);
+		}
+	}
+}
+
+export const library = new LibraryStore();

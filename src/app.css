@@ -1,0 +1,276 @@
+@import 'tailwindcss';
+
+/*
+ * Gleam design tokens. Every colour, radius, size and duration the UI uses
+ * lives here; components reference these custom properties only.
+ */
+:root {
+	color-scheme: dark;
+
+	/* Surfaces: dusk navy, lifted toward violet as they rise. */
+	--bg-0: #080b18;
+	--bg-1: #0d1226;
+	--bg-2: #141a33;
+	--bg-3: #1c2242;
+	--bg-4: #262c52;
+	--glass: rgb(11 14 30 / 0.72);
+	--glass-strong: rgb(11 14 30 / 0.88);
+	--line: rgb(196 186 255 / 0.09);
+	--line-strong: rgb(196 186 255 / 0.18);
+
+	/* Brand */
+	--dusk-1: #2b1b4f;
+	--dusk-2: #0d1326;
+	--violet: #8f7dff;
+	--violet-soft: #b8acff;
+	--gleam-1: #ffd27a;
+	--gleam-2: #ff8a5c;
+	--gleam: linear-gradient(135deg, var(--gleam-1), var(--gleam-2));
+	--accent: #ffb070;
+	--accent-ink: #2a1206;
+	--accent-wash: rgb(255 176 112 / 0.13);
+	--accent-wash-strong: rgb(255 176 112 / 0.22);
+	--accent-text: #ffd5ad;
+
+	/* Text */
+	--text-1: #f3f0fb;
+	--text-2: #bdb8d4;
+	--text-3: #8d88a8;
+	--text-on-art: #fffaf2;
+
+	/* Status */
+	--danger: #ff7480;
+	--danger-wash: rgb(255 116 128 / 0.14);
+	--ok: #7fdcb0;
+	--running: #7fdcb0;
+
+	/* Source tints for the small list marks */
+	--src-steam: #8fb4ff;
+	--src-epic: #d6d3e6;
+	--src-battlenet: #6fc8ff;
+	--src-riot: #ff8d8d;
+	--src-standalone: #c9a6ff;
+
+	/* Focus */
+	--focus: #ffd27a;
+	--focus-ring: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--focus);
+
+	/* Type */
+	--font-ui: 'Onest Variable', ui-sans-serif, system-ui, sans-serif;
+	--font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+	--font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+	--text-xs: 11.5px;
+	--text-sm: 12.5px;
+	--text-md: 13.5px;
+	--text-lg: 15px;
+
+	/* Space */
+	--sp-1: 4px;
+	--sp-2: 8px;
+	--sp-3: 12px;
+	--sp-4: 16px;
+	--sp-5: 24px;
+	--sp-6: 32px;
+	--sp-7: 48px;
+
+	/* Shape */
+	--r-sm: 6px;
+	--r-md: 9px;
+	--r-lg: 14px;
+	--r-pill: 999px;
+
+	/* Layout */
+	--titlebar-h: 44px;
+	--sidebar-w: 248px;
+	--row-h: 36px;
+
+	/* Motion */
+	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+	--dur-fast: 120ms;
+	--dur-med: 220ms;
+	--dur-slow: 520ms;
+
+	--shadow-pop: 0 18px 50px -12px rgb(0 0 0 / 0.7), 0 0 0 1px var(--line-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--dur-fast: 0ms;
+		--dur-med: 0ms;
+		--dur-slow: 0ms;
+	}
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
+
+html,
+body {
+	height: 100%;
+	margin: 0;
+	overflow: hidden;
+	background: var(--bg-0);
+	color: var(--text-1);
+	font-family: var(--font-ui);
+	font-size: var(--text-md);
+	line-height: 1.45;
+	-webkit-font-smoothing: antialiased;
+	/* Desktop app: chrome text is not selectable; paths opt back in. */
+	user-select: none;
+	-webkit-user-select: none;
+	cursor: default;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+	cursor: default;
+}
+
+input,
+select,
+textarea {
+	font: inherit;
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+.selectable {
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+:focus {
+	outline: none;
+}
+
+:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+.truncate {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+/* Thin, quiet scrollbars */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: rgb(196 186 255 / 0.18) transparent;
+}
+
+/* Shared buttons */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-2);
+	height: 34px;
+	padding: 0 var(--sp-4);
+	border-radius: var(--r-md);
+	border: 1px solid var(--line-strong);
+	background: var(--bg-3);
+	color: var(--text-1);
+	font-size: var(--text-md);
+	font-weight: 500;
+	white-space: nowrap;
+	transition:
+		background var(--dur-fast),
+		border-color var(--dur-fast),
+		opacity var(--dur-fast);
+}
+.btn:hover:not(:disabled) {
+	background: var(--bg-4);
+}
+.btn:disabled {
+	opacity: 0.5;
+}
+.btn-primary {
+	background: var(--gleam);
+	border-color: transparent;
+	color: var(--accent-ink);
+	font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) {
+	background: var(--gleam);
+	filter: brightness(1.07);
+}
+.btn-danger {
+	background: var(--danger);
+	border-color: transparent;
+	color: #2a0509;
+	font-weight: 600;
+}
+.btn-danger:hover:not(:disabled) {
+	background: var(--danger);
+	filter: brightness(1.08);
+}
+.btn-ghost {
+	background: transparent;
+	border-color: transparent;
+}
+.btn-ghost:hover:not(:disabled) {
+	background: rgb(255 255 255 / 0.06);
+}
+.icon-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: var(--r-md);
+	border: 0;
+	background: transparent;
+	color: var(--text-2);
+	transition:
+		background var(--dur-fast),
+		color var(--dur-fast);
+}
+.icon-btn:hover {
+	background: rgb(255 255 255 / 0.07);
+	color: var(--text-1);
+}
+.icon-btn[aria-pressed='true'],
+.icon-btn[aria-expanded='true'] {
+	background: rgb(255 255 255 / 0.1);
+	color: var(--text-1);
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.spin {
+	animation: spin 0.9s linear infinite;
+}
+
+@keyframes pulse-dot {
+	0%,
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 0.45;
+		transform: scale(0.8);
+	}
+}

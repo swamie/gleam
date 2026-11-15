@@ -1,0 +1,11 @@
+node_modules/
+/build/
+/.svelte-kit/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+vite.config.ts.timestamp-*

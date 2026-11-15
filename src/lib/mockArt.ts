@@ -1,0 +1,69 @@
+// Procedural stand-in artwork for the browser mock. Everything here is
+// generated SVG; no real game art is used.
+
+import { seeded } from './art';
+
+function dataUrl(svg: string): string {
+	return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function ridge(rand: () => number, baseY: number, amp: number, w: number, h: number): string {
+	const pts: string[] = [`0,${h}`];
+	const steps = 14 + Math.floor(rand() * 10);
+	for (let i = 0; i <= steps; i++) {
+		const x = (i / steps) * w;
+		const y = baseY - rand() * amp - Math.sin(i / 2.3 + rand()) * amp * 0.25;
+		pts.push(`${x.toFixed(0)},${y.toFixed(0)}`);
+	}
+	pts.push(`${w},${h}`);
+	return pts.join(' ');
+}
+
+/** A layered dusk landscape, 16:9. */
+export function mockHero(seed: number): string {
+	const rand = seeded(seed);
+	const w = 1920;
+	const h = 1080;
+	const hue = Math.floor(rand() * 360);
+	const sky1 = `hsl(${hue} 55% ${18 + rand() * 10}%)`;
+	const sky2 = `hsl(${(hue + 40) % 360} 70% ${55 + rand() * 12}%)`;
+	const sunX = 300 + rand() * 1300;
+	const sunY = 260 + rand() * 260;
+	const sunR = 70 + rand() * 110;
+	let stars = '';
+	for (let i = 0; i < 60; i++) {
+		stars += `<circle cx="${(rand() * w).toFixed(0)}" cy="${(rand() * h * 0.45).toFixed(0)}" r="${(rand() * 1.8 + 0.4).toFixed(1)}" fill="#fff" opacity="${(rand() * 0.6 + 0.2).toFixed(2)}"/>`;
+	}
+	let layers = '';
+	const n = 4;
+	for (let i = 0; i < n; i++) {
+		const t = i / (n - 1);
+		const light = 42 - t * 34;
+		const sat = 35 + t * 15;
+		const lh = (hue + 200 + i * 12) % 360;
+		layers += `<polygon points="${ridge(rand, 560 + i * 140, 260 - i * 40, w, h)}" fill="hsl(${lh} ${sat}% ${light}%)"/>`;
+	}
+	return dataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky1}"/><stop offset="0.75" stop-color="${sky2}"/></linearGradient>
+<radialGradient id="g"><stop offset="0" stop-color="#fff6dc" stop-opacity="0.9"/><stop offset="1" stop-color="#fff6dc" stop-opacity="0"/></radialGradient></defs>
+<rect width="${w}" height="${h}" fill="url(#s)"/>${stars}
+<circle cx="${sunX}" cy="${sunY}" r="${sunR * 3}" fill="url(#g)" opacity="0.5"/>
+<circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="#fff1d0" opacity="0.92"/>${layers}</svg>`);
+}
+
+/** A small round emblem. */
+export function mockIcon(seed: number): string {
+	const rand = seeded(seed ^ 0x9e3779b9);
+	const hue = Math.floor(rand() * 360);
+	const shape = Math.floor(rand() * 3);
+	const fg = `hsl(${(hue + 160) % 360} 90% 80%)`;
+	const glyph =
+		shape === 0
+			? `<polygon points="32,14 50,46 14,46" fill="${fg}"/>`
+			: shape === 1
+				? `<rect x="20" y="20" width="24" height="24" transform="rotate(45 32 32)" fill="${fg}"/>`
+				: `<circle cx="32" cy="32" r="13" fill="none" stroke="${fg}" stroke-width="6"/>`;
+	return dataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 60% 45%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 65% 22%)"/></linearGradient></defs>
+<rect width="64" height="64" fill="url(#b)"/>${glyph}</svg>`);
+}
