@@ -2,7 +2,7 @@
 // collapsible bars. Kept separate from library data.
 
 import type { LucideIcon } from '@lucide/svelte';
-import type { Game } from '$lib/types';
+import type { Game, LaunchOutcome } from '$lib/types';
 import { errorText } from '$lib/format';
 
 export interface Toast {
@@ -42,7 +42,11 @@ export type DialogState =
 	| { kind: 'settings' }
 	| { kind: 'rename'; game: Game }
 	| { kind: 'uninstall'; game: Game }
-	| { kind: 'remove'; game: Game };
+	| { kind: 'remove'; game: Game }
+	| { kind: 'stop'; game: Game }
+	| { kind: 'account'; game: Game; outcome: Extract<LaunchOutcome, { kind: 'accountMismatch' }> }
+	| { kind: 'pickAccount'; game: Game }
+	| { kind: 'update' };
 
 class UiStore {
 	toasts = $state<Toast[]>([]);
@@ -52,10 +56,11 @@ class UiStore {
 	filterOpen = $state(false);
 	#nextToast = 1;
 
-	toast(text: string, kind: Toast['kind'] = 'info') {
+	/** `ms` overrides how long the toast stays (longer text needs longer). */
+	toast(text: string, kind: Toast['kind'] = 'info', ms?: number) {
 		const id = this.#nextToast++;
 		this.toasts.push({ id, kind, text });
-		setTimeout(() => this.dismiss(id), kind === 'error' ? 7000 : 4000);
+		setTimeout(() => this.dismiss(id), ms ?? (kind === 'error' ? 7000 : 4000));
 	}
 
 	error(e: unknown) {

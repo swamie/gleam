@@ -8,12 +8,18 @@
 
 Gleam is a lightweight universal game launcher for Windows, written primarily in Rust. It finds the games you already have installed through Steam, Epic Games, Battle.net and Riot Games, plus any standalone games you point it at, and shows them in a single library on any drive.
 
-> **Gleam never moves, edits or deletes your game files.** It reads launcher manifests, opens folders, and runs a game (or the game's own uninstaller) only when you ask it to.
+> **Gleam never moves, edits or deletes your game files.** It reads launcher manifests, opens folders, and runs a game (or the game's own uninstaller) only when you ask it to. The one launcher setting it ever changes is which remembered account Steam signs in as, and only when you ask it to switch accounts.
 
 ## Features
 
 - **One library** – a list of every game with splash art, grouped under its real name.
-- **Import from launchers** – Steam, Epic Games, Battle.net and Riot Games, across all library folders and drives.
+- **Import from launchers** – Steam, Epic Games, Battle.net, Riot Games, Ubisoft Connect, GOG, Rockstar Games and the Xbox app / Microsoft Store, across all library folders and drives.
+- **Sees launches through** – starts Battle.net first when it is closed, and keeps nudging the Riot Client until the game is actually running.
+- **Stop a running game** – asks it to close, then ends it if it does not.
+- **Updates pending** – shows which Steam and Battle.net games need an update before they can be played (read from the launchers' own local records).
+- **Right Steam account** – each Steam game remembers which account it is installed under; Gleam checks who is signed in before launching and can switch Steam to another remembered account. No passwords are stored or typed.
+- **Launcher out of the way** – minimises the store client once the game is running.
+- **Self-updating** – "Check for updates" downloads a signed installer from this repository's releases, installs it and restarts.
 - **Standalone games** – add a single executable, or scan whole folders of games.
 - **Playtime and last played** – tracked by watching the game's process, so it also counts sessions started outside Gleam (while Gleam is open). Existing Steam playtime is imported.
 - **Launches through the right client** – store games start through their own launcher so DRM, online sign-in and cloud saves keep working.

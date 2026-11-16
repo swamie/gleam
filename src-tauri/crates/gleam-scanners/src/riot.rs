@@ -150,6 +150,8 @@ pub fn scan_metadata(metadata_dir: &Path, client: &Path, uninstall_entries: &[Un
             },
             imported_playtime_secs: None,
             imported_last_played: None,
+            update_state: Default::default(),
+            account_id: None,
         });
     }
     games.sort_by_key(|g| g.name.to_lowercase());

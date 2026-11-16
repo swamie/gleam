@@ -17,9 +17,12 @@ pub enum RuntimeError {
 }
 
 pub mod art;
+pub mod clients;
 mod imaging;
 pub mod launch;
 pub mod monitor;
+pub mod procs;
+pub mod steam_switch;
 mod net;
 #[cfg(windows)]
 mod win_icon;

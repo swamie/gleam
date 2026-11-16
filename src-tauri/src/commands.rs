@@ -5,11 +5,20 @@
 //! executable / launcher URL, and run its own uninstaller when asked.
 
 use crate::state::{self, AppState, Settings, EVENT_GAMES_CHANGED};
-use gleam_core::{ArtHints, DetectedGame, Game, Source, SourceStatus};
-use gleam_runtime::{art, launch};
+use gleam_core::{ArtHints, DetectedGame, Game, LauncherAccount, LaunchSpec, Source, SourceStatus};
+use gleam_runtime::procs::StopOutcome;
+use gleam_runtime::{art, launch, procs, steam_switch};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::UpdaterExt;
+
+/// How long a game gets to close by itself before it is ended forcibly.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// Emitted with an [`UpdateProgress`] while an update downloads.
+const EVENT_UPDATE_PROGRESS: &str = "update-progress";
 
 type CmdResult<T> = Result<T, String>;
 
@@ -117,18 +126,229 @@ pub async fn add_standalone(app: AppHandle, exe_path: String) -> CmdResult<Game>
     .await
 }
 
+/// What happened when the UI asked to play a game.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LaunchOutcome {
+    /// The launch is under way; progress follows as `launch-status` events.
+    Started,
+    /// The launcher is signed in to a different account than the one the
+    /// game belongs to. Nothing was launched.
+    #[serde(rename_all = "camelCase")]
+    AccountMismatch {
+        /// The account the game belongs to; `None` if the launcher no longer
+        /// lists it on this PC.
+        expected: Option<LauncherAccount>,
+        /// The account that is signed in (or will be when the launcher starts).
+        active: LauncherAccount,
+        /// Gleam can switch to `expected` without a password.
+        can_switch: bool,
+    },
+}
+
+/// Starts a game. With `force`, the account check is skipped.
 #[tauri::command]
-pub async fn launch_game(app: AppHandle, id: String) -> CmdResult<()> {
-    // Starting an exe can block on an administrator prompt, so stay off the async runtime.
+pub async fn launch_game(app: AppHandle, id: String, force: Option<bool>) -> CmdResult<LaunchOutcome> {
     blocking(move || {
         let state = app.state::<AppState>();
         let game = state.game(&id)?;
-        launch::run(&game.launch).map_err(|e| format!("Could not start {}: {e}", game.name))?;
-        state.db.touch_last_played(&id, state::now()).map_err(err)?;
-        state::emit_game(&app, &id);
+        if !force.unwrap_or(false) && state.settings().check_account {
+            if let Some(mismatch) = account_mismatch(&game) {
+                return Ok(mismatch);
+            }
+        }
+        state.begin_launch(&app, game);
+        Ok(LaunchOutcome::Started)
+    })
+    .await
+}
+
+/// Compares the account a game belongs to with the one its launcher is
+/// signed in to. `None` when they match or when either is unknown.
+fn account_mismatch(game: &Game) -> Option<LaunchOutcome> {
+    let wanted = game.account_id.as_deref()?;
+    let accounts = gleam_scanners::accounts(game.source);
+    let active = accounts.iter().find(|a| a.active)?.clone();
+    if active.id == wanted {
+        return None;
+    }
+    // An install recorded under an account that was never signed in on this
+    // PC is typically a game borrowed through family sharing, which any of
+    // the family's accounts can start. There is nothing to check or switch to.
+    let expected = accounts.into_iter().find(|a| a.id == wanted)?;
+    let can_switch = game.source == Source::Steam && expected.remembered;
+    Some(LaunchOutcome::AccountMismatch { expected: Some(expected), active, can_switch })
+}
+
+/// The folder Steam is installed in.
+fn steam_dir() -> CmdResult<PathBuf> {
+    gleam_scanners::detect(Source::Steam)
+        .client_path
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .ok_or_else(|| "Steam is not installed".to_string())
+}
+
+/// Makes `account_id` the account Steam signs in as, using the session Steam
+/// already remembers for it. No password is involved. Closes Steam if it is
+/// running; the caller starts it again.
+fn switch_steam_to(state: &AppState, account_id: &str) -> CmdResult<LauncherAccount> {
+    let account = gleam_scanners::accounts(Source::Steam)
+        .into_iter()
+        .find(|a| a.id == account_id)
+        .ok_or_else(|| "Steam no longer lists that account on this PC".to_string())?;
+    if !account.remembered {
+        return Err(format!(
+            "Steam has no remembered sign-in for {}. Sign in to it once in Steam with \"Remember me\" ticked.",
+            account.display_name
+        ));
+    }
+    steam_switch::switch_account(&steam_dir()?, &account.id, &account.login, &state.data_dir).map_err(err)?;
+    Ok(account)
+}
+
+/// Switches Steam to the account the game belongs to, then starts the game.
+#[tauri::command]
+pub async fn switch_account_and_launch(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let game = state.game(&id)?;
+        if game.source != Source::Steam {
+            return Err("Switching accounts is only available for Steam games".into());
+        }
+        let wanted = game.account_id.clone().ok_or_else(|| "This game has no account set".to_string())?;
+        switch_steam_to(&state, &wanted)?;
+        // Opening the game's steam:// link starts Steam again, now signed in
+        // to the right account, and Steam then starts the game.
+        state.begin_launch(&app, game);
         Ok(())
     })
     .await
+}
+
+/// Switches a launcher to another remembered account and starts it again.
+#[tauri::command]
+pub async fn switch_account(app: AppHandle, source: Source, account_id: String) -> CmdResult<()> {
+    blocking(move || {
+        if source != Source::Steam {
+            return Err("Switching accounts is only available for Steam".into());
+        }
+        let state = app.state::<AppState>();
+        switch_steam_to(&state, &account_id)?;
+        let exe = steam_dir()?.join("steam.exe");
+        launch::run(&LaunchSpec::Exe { path: exe, args: Vec::new(), cwd: None }).map_err(err)
+    })
+    .await
+}
+
+/// The accounts a launcher has on this PC. Never includes a password.
+#[tauri::command]
+pub async fn list_accounts(source: Source) -> CmdResult<Vec<LauncherAccount>> {
+    blocking(move || Ok(gleam_scanners::accounts(source))).await
+}
+
+/// Sets which launcher account a game should be played on; `None` goes back
+/// to following the launcher's own record.
+#[tauri::command]
+pub async fn set_game_account(app: AppHandle, id: String, account_id: Option<String>) -> CmdResult<Game> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let game = state.game(&id)?;
+        state.db.set_account(&id, account_id.as_deref()).map_err(err)?;
+        if account_id.is_none() {
+            state.refresh_sources(&app, &[game.source]);
+        }
+        state::emit_game(&app, &id);
+        state.game(&id)
+    })
+    .await
+}
+
+/// Closes a running game: asks it to close, then ends it if it has not
+/// closed within ten seconds.
+#[tauri::command]
+pub async fn stop_game(app: AppHandle, id: String) -> CmdResult<StopOutcome> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let game = state.game(&id)?;
+        let pids = state.monitor.pids(&id);
+        procs::stop(&pids, STOP_GRACE).map_err(|e| format!("Could not stop {}: {e}", game.name))
+    })
+    .await
+}
+
+/// Re-reads the launchers' records (updates pending, accounts) right now.
+#[tauri::command]
+pub async fn refresh_library(app: AppHandle) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let sources: Vec<Source> = state
+            .db
+            .sources_in_use()
+            .map_err(err)?
+            .into_iter()
+            .filter(|s| *s != Source::Standalone)
+            .collect();
+        state.refresh_sources(&app, &sources);
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
+fn update_error(e: tauri_plugin_updater::Error) -> String {
+    format!("Could not check for updates: {e}")
+}
+
+#[tauri::command]
+pub fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Asks GitHub whether a newer Gleam release exists. `None` means up to date.
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
+    let update = app.updater().map_err(update_error)?.check().await.map_err(update_error)?;
+    Ok(update.map(|u| UpdateInfo { current_version: u.current_version, version: u.version, notes: u.body }))
+}
+
+/// Downloads the newest release, verifies its signature, installs it and
+/// starts the new version. Gleam closes while the installer runs.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> CmdResult<()> {
+    let update = app
+        .updater()
+        .map_err(update_error)?
+        .check()
+        .await
+        .map_err(update_error)?
+        .ok_or_else(|| "Gleam is already up to date".to_string())?;
+    let mut downloaded = 0u64;
+    let progress_app = app.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = progress_app.emit(EVENT_UPDATE_PROGRESS, UpdateProgress { downloaded, total });
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("The update could not be installed: {e}"))?;
+    app.restart()
 }
 
 #[tauri::command]

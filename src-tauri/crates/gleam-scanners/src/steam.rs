@@ -4,7 +4,7 @@ use crate::registry::{self, Hive};
 use crate::standalone::pick_main_exe_hinted;
 use crate::util::{normalize_path, path_key, real_path};
 use crate::vdf::{self, Vdf};
-use gleam_core::{ArtHints, DetectedGame, LaunchSpec, Source};
+use gleam_core::{ArtHints, DetectedGame, LaunchSpec, LauncherAccount, Source, UpdateState};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -83,6 +83,10 @@ pub struct AppManifest {
     pub appid: u32,
     pub name: String,
     pub installdir: String,
+    /// `StateFlags`, an `EAppState` bit field.
+    pub state_flags: Option<u32>,
+    /// `LastOwner`, a SteamID64 (see [`scan_root`]).
+    pub last_owner: Option<String>,
 }
 
 pub fn parse_app_manifest(text: &str) -> Option<AppManifest> {
@@ -94,7 +98,139 @@ pub fn parse_app_manifest(text: &str) -> Option<AppManifest> {
         return None;
     }
     let name = st.str_of("name").map(str::trim).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| installdir.clone());
-    Some(AppManifest { appid, name, installdir })
+    let state_flags = st.str_of("StateFlags").and_then(|s| s.trim().parse().ok());
+    let last_owner = st.str_of("LastOwner").map(str::trim).filter(|s| s.parse::<u64>().is_ok_and(|n| n > 0)).map(String::from);
+    Some(AppManifest { appid, name, installdir, state_flags, last_owner })
+}
+
+/// Steam's `EAppState` bits (steamclientpublic.h; the same list SteamKit /
+/// the `game-scanner` crate use).
+#[allow(dead_code)] // the full list is kept as documentation
+pub mod app_state {
+    pub const UNINSTALLED: u32 = 1;
+    pub const UPDATE_REQUIRED: u32 = 1 << 1;
+    pub const FULLY_INSTALLED: u32 = 1 << 2;
+    pub const ENCRYPTED: u32 = 1 << 3;
+    pub const LOCKED: u32 = 1 << 4;
+    pub const FILES_MISSING: u32 = 1 << 5;
+    pub const APP_RUNNING: u32 = 1 << 6;
+    pub const FILES_CORRUPT: u32 = 1 << 7;
+    pub const UPDATE_RUNNING: u32 = 1 << 8;
+    pub const UPDATE_PAUSED: u32 = 1 << 9;
+    pub const UPDATE_STARTED: u32 = 1 << 10;
+    pub const UNINSTALLING: u32 = 1 << 11;
+    pub const BACKUP_RUNNING: u32 = 1 << 12;
+    pub const RECONFIGURING: u32 = 1 << 16;
+    pub const VALIDATING: u32 = 1 << 17;
+    pub const ADDING_FILES: u32 = 1 << 18;
+    pub const PREALLOCATING: u32 = 1 << 19;
+    pub const DOWNLOADING: u32 = 1 << 20;
+    pub const STAGING: u32 = 1 << 21;
+    pub const COMMITTING: u32 = 1 << 22;
+    pub const UPDATE_STOPPING: u32 = 1 << 23;
+}
+
+/// Maps `StateFlags` to an [`UpdateState`]:
+/// - any of UpdateRunning, UpdateStarted, Reconfiguring, Validating,
+///   AddingFiles, Preallocating, Downloading, Staging, Committing,
+///   UpdateStopping → `Updating`;
+/// - otherwise UpdateRequired or UpdatePaused → `Available`;
+/// - otherwise FullyInstalled (alone, or with AppRunning) → `Current`;
+/// - anything else (missing/corrupt files, uninstalling, unknown) → `Unknown`.
+pub fn update_state_from_flags(flags: u32) -> UpdateState {
+    use app_state::*;
+    const BUSY: u32 = UPDATE_RUNNING
+        | UPDATE_STARTED
+        | RECONFIGURING
+        | VALIDATING
+        | ADDING_FILES
+        | PREALLOCATING
+        | DOWNLOADING
+        | STAGING
+        | COMMITTING
+        | UPDATE_STOPPING;
+    if flags & BUSY != 0 {
+        UpdateState::Updating
+    } else if flags & (UPDATE_REQUIRED | UPDATE_PAUSED) != 0 {
+        UpdateState::Available
+    } else if flags & FULLY_INSTALLED != 0
+        && flags & (UNINSTALLED | FILES_MISSING | FILES_CORRUPT | UNINSTALLING | ENCRYPTED | LOCKED | BACKUP_RUNNING) == 0
+    {
+        UpdateState::Current
+    } else {
+        UpdateState::Unknown
+    }
+}
+
+const STEAMID64_BASE: u64 = 76_561_197_960_265_728;
+
+/// One account from `config/loginusers.vdf`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginUser {
+    pub steam_id64: u64,
+    pub account_name: String,
+    pub persona_name: String,
+    pub remember_password: bool,
+    /// Old layout: `MostRecent`; new layout: `AutoLogin`.
+    pub most_recent: bool,
+    pub timestamp: u64,
+}
+
+/// Parses `loginusers.vdf`, old layout (`MostRecent`, `AllowAutoLogin`,
+/// `Timestamp`) and new (`AutoLogin`, lower-case `timestamp`) alike.
+pub fn parse_login_users(text: &str) -> Vec<LoginUser> {
+    let Ok(doc) = vdf::parse(text) else { return Vec::new() };
+    let Some(users) = doc.get("users") else { return Vec::new() };
+    users
+        .entries()
+        .iter()
+        .filter_map(|(id, u)| {
+            let steam_id64 = id.trim().parse::<u64>().ok().filter(|&n| n > STEAMID64_BASE)?;
+            let flag = |k: &str| u.str_of(k).is_some_and(|v| v.trim() == "1");
+            Some(LoginUser {
+                steam_id64,
+                account_name: u.str_of("AccountName").unwrap_or("").trim().to_string(),
+                persona_name: u.str_of("PersonaName").unwrap_or("").trim().to_string(),
+                remember_password: flag("RememberPassword"),
+                most_recent: flag("MostRecent") || flag("AutoLogin"),
+                timestamp: u.str_of("Timestamp").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Accounts with `active` resolved: `active_user` is the 32-bit account id
+/// in `HKCU\Software\Valve\Steam\ActiveProcess\ActiveUser` (0 when Steam is
+/// not signed in), `auto_login_user` the account name in
+/// `HKCU\Software\Valve\Steam\AutoLoginUser` (used only when no one is
+/// signed in: the account Steam will sign in as next).
+pub fn accounts_from(users: &[LoginUser], active_user: Option<u32>, auto_login_user: Option<&str>) -> Vec<LauncherAccount> {
+    let active_id = active_user.filter(|&a| a != 0).map(|a| STEAMID64_BASE + a as u64);
+    let auto = auto_login_user.map(str::trim).filter(|s| !s.is_empty());
+    let active_index = match active_id {
+        Some(id) => users.iter().position(|u| u.steam_id64 == id),
+        None => auto.and_then(|name| users.iter().position(|u| u.account_name.eq_ignore_ascii_case(name))),
+    };
+    users
+        .iter()
+        .enumerate()
+        .map(|(i, u)| LauncherAccount {
+            source: Source::Steam,
+            id: u.steam_id64.to_string(),
+            login: u.account_name.clone(),
+            display_name: if u.persona_name.is_empty() { u.account_name.clone() } else { u.persona_name.clone() },
+            remembered: u.remember_password,
+            active: active_index == Some(i),
+        })
+        .collect()
+}
+
+/// Steam accounts known on this PC.
+pub fn accounts(steam_root: &Path) -> Vec<LauncherAccount> {
+    let Ok(text) = std::fs::read_to_string(steam_root.join("config").join("loginusers.vdf")) else { return Vec::new() };
+    let active = registry::read_u32(Hive::CurrentUser, r"Software\Valve\Steam\ActiveProcess", "ActiveUser", registry::View::Wow64_64);
+    let auto = registry::read_string(Hive::CurrentUser, r"Software\Valve\Steam", "AutoLoginUser", registry::View::Wow64_64);
+    accounts_from(&parse_login_users(&text), active, auto.as_deref())
 }
 
 /// Local art in `<steam>/appcache/librarycache`, both layouts.
@@ -180,7 +316,6 @@ pub fn parse_playtimes(localconfig: &str) -> HashMap<u32, (Option<u64>, Option<i
 }
 
 fn load_playtimes(steam_root: &Path) -> HashMap<u32, (Option<u64>, Option<i64>)> {
-    const STEAMID64_BASE: u64 = 76_561_197_960_265_728;
     let Ok(login) = std::fs::read_to_string(steam_root.join("config").join("loginusers.vdf")) else { return HashMap::new() };
     let Some(id64) = most_recent_user(&login) else { return HashMap::new() };
     let account = id64.saturating_sub(STEAMID64_BASE);
@@ -228,6 +363,12 @@ pub fn scan_root(steam_root: &Path) -> Vec<DetectedGame> {
                 art: find_art(steam_root, app.appid),
                 imported_playtime_secs: minutes.map(|m| m * 60),
                 imported_last_played: last,
+                update_state: app.state_flags.map(update_state_from_flags).unwrap_or_default(),
+                // `LastOwner` (undocumented): the account Steam recorded as the
+                // owner of this install. It is not updated when another
+                // account merely plays the game, and may be an account that
+                // is not signed in on this PC (e.g. a Family Sharing lender).
+                account_id: app.last_owner,
             });
         }
     }
@@ -262,6 +403,7 @@ mod tests {
 	"name"		"Risk of Rain 2"
 	"StateFlags"		"4"
 	"installdir"		"Risk of Rain 2"
+	"LastOwner"		"76561198000000001"
 	"InstalledDepots"
 	{
 		"632361"
@@ -275,9 +417,71 @@ mod tests {
     #[test]
     fn parses_manifest() {
         let m = parse_app_manifest(ACF).unwrap();
-        assert_eq!(m, AppManifest { appid: 632360, name: "Risk of Rain 2".into(), installdir: "Risk of Rain 2".into() });
+        assert_eq!(
+            m,
+            AppManifest {
+                appid: 632360,
+                name: "Risk of Rain 2".into(),
+                installdir: "Risk of Rain 2".into(),
+                state_flags: Some(4),
+                last_owner: Some("76561198000000001".into()),
+            }
+        );
+        let bare = parse_app_manifest(r#""AppState" { "appid" "1" "installdir" "x" "LastOwner" "0" }"#).unwrap();
+        assert_eq!((bare.state_flags, bare.last_owner), (None, None));
         assert!(parse_app_manifest("\"AppState\" { \"name\" \"x\" }").is_none());
         assert!(parse_app_manifest("garbage {").is_none());
+    }
+
+    #[test]
+    fn maps_state_flags() {
+        use app_state::*;
+        assert_eq!(update_state_from_flags(4), UpdateState::Current);
+        assert_eq!(update_state_from_flags(4 | APP_RUNNING), UpdateState::Current);
+        assert_eq!(update_state_from_flags(6), UpdateState::Available);
+        assert_eq!(update_state_from_flags(4 | UPDATE_PAUSED), UpdateState::Available);
+        assert_eq!(update_state_from_flags(6 | UPDATE_PAUSED | UPDATE_STARTED), UpdateState::Updating);
+        assert_eq!(update_state_from_flags(1026), UpdateState::Updating);
+        assert_eq!(update_state_from_flags(4 | UPDATE_RUNNING | DOWNLOADING), UpdateState::Updating);
+        assert_eq!(update_state_from_flags(4 | VALIDATING), UpdateState::Updating);
+        assert_eq!(update_state_from_flags(4 | FILES_MISSING), UpdateState::Unknown);
+        assert_eq!(update_state_from_flags(UNINSTALLED), UpdateState::Unknown);
+        assert_eq!(update_state_from_flags(0), UpdateState::Unknown);
+    }
+
+    #[test]
+    fn parses_login_users_both_layouts_and_resolves_active() {
+        let old = r#""users" {
+            "76561198000000001" { "AccountName" "alpha" "PersonaName" "Alpha" "RememberPassword" "1" "MostRecent" "0" "AllowAutoLogin" "1" "Timestamp" "200" }
+            "76561198000000002" { "AccountName" "bravo" "PersonaName" "Bravo" "RememberPassword" "0" "MostRecent" "1" "Timestamp" "100" }
+        }"#;
+        let new = r#""users" {
+            "76561198000000003" { "AccountName" "charlie" "PersonaName" "Charlie" "RememberPassword" "1" "WantsOfflineMode" "0" "SkipOfflineModeWarning" "0" "AutoLogin" "1" "timestamp" "300" }
+            "76561198000000004" { "AccountName" "delta" "PersonaName" "" "RememberPassword" "1" "WantsOfflineMode" "0" "SkipOfflineModeWarning" "0" "AutoLogin" "0" "timestamp" "400" }
+            "junk" { "AccountName" "x" }
+        }"#;
+        let o = parse_login_users(old);
+        assert_eq!(o.len(), 2);
+        assert!(o[0].remember_password && !o[0].most_recent && o[0].timestamp == 200);
+        assert!(!o[1].remember_password && o[1].most_recent);
+        let n = parse_login_users(new);
+        assert_eq!(n.len(), 2);
+        assert!(n[0].most_recent && n[0].timestamp == 300 && n[0].account_name == "charlie");
+
+        // Signed in right now (ActiveUser = 32-bit id) wins over AutoLoginUser.
+        let a = accounts_from(&n, Some(4 + 39_734_272), Some("charlie"));
+        assert_eq!(a.iter().map(|x| x.active).collect::<Vec<_>>(), vec![false, true]);
+        assert_eq!(a[1].id, "76561198000000004");
+        assert_eq!(a[1].display_name, "delta", "falls back to the login when no persona");
+        assert!(a[1].remembered);
+        // Not signed in: the AutoLoginUser account (case-insensitive).
+        let a = accounts_from(&n, Some(0), Some("CHARLIE"));
+        assert_eq!(a.iter().map(|x| x.active).collect::<Vec<_>>(), vec![true, false]);
+        assert_eq!((a[0].login.as_str(), a[0].display_name.as_str(), a[0].source), ("charlie", "Charlie", Source::Steam));
+        // Neither known: nobody is active.
+        assert!(accounts_from(&o, None, None).iter().all(|x| !x.active));
+        assert!(accounts_from(&o, Some(0), Some("nobody")).iter().all(|x| !x.active));
+        assert!(parse_login_users("garbage {").is_empty());
     }
 
     #[test]
@@ -357,6 +561,10 @@ mod tests {
         assert!(ror.art.icon.as_ref().unwrap().ends_with("0b809ac6f25e6570fecae5fc47bca0139a7bf70c.jpg"));
         assert!(ror.exe_path.as_ref().unwrap().ends_with("Risk of Rain 2.exe"));
         assert!(games[0].art.hero.as_ref().unwrap().ends_with("2379780_library_hero.jpg"));
+        assert_eq!(ror.update_state, UpdateState::Current);
+        assert_eq!(ror.account_id.as_deref(), Some("76561198000000001"));
+        assert_eq!(games[0].update_state, UpdateState::Unknown, "no StateFlags");
+        assert_eq!(games[0].account_id, None);
         assert_eq!(describe(&steam).split(' ').next(), Some("2"));
     }
 }

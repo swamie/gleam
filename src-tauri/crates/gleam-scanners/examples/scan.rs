@@ -4,7 +4,7 @@
 //! Extra arguments: folders are run through `scan_folder`, files through
 //! `standalone_from_exe`.
 
-use gleam_core::{DetectedGame, LaunchSpec, Source};
+use gleam_core::{DetectedGame, LaunchSpec, LauncherAccount, Source};
 use std::path::Path;
 
 fn launch(l: &LaunchSpec) -> String {
@@ -20,8 +20,21 @@ fn launch(l: &LaunchSpec) -> String {
     }
 }
 
-fn print_game(g: &DetectedGame) {
+/// Accounts are shown as "account A/B/C" (the order of `accounts()`) so the
+/// output never contains real account names or ids.
+fn account_label(id: &Option<String>, accounts: &[LauncherAccount]) -> String {
+    match id {
+        None => "-".into(),
+        Some(id) => match accounts.iter().position(|a| &a.id == id) {
+            Some(i) => format!("account {}", (b'A' + i as u8) as char),
+            None => "an account not on this PC".into(),
+        },
+    }
+}
+
+fn print_game(g: &DetectedGame, accounts: &[LauncherAccount]) {
     println!("  - {}  [{}]", g.name, g.source_id);
+    println!("      update:    {}   owner: {}", g.update_state.as_str(), account_label(&g.account_id, accounts));
     println!("      dir:       {}", g.install_dir.display());
     println!("      exe:       {}", g.exe_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into()));
     println!("      launch:    {}", launch(&g.launch));
@@ -52,11 +65,15 @@ fn main() {
         );
     }
     for source in Source::LIBRARIES.into_iter().chain([Source::Standalone]) {
+        let accounts = gleam_scanners::accounts(source);
         println!("\n== scan({})", source.as_str());
+        for (i, a) in accounts.iter().enumerate() {
+            println!("  account {}: remembered={} active={}", (b'A' + i as u8) as char, a.remembered, a.active);
+        }
         match gleam_scanners::scan(source) {
             Ok(games) => {
                 println!("  {} game(s)", games.len());
-                games.iter().for_each(print_game);
+                games.iter().for_each(|g| print_game(g, &accounts));
             }
             Err(e) => println!("  error: {e}"),
         }
@@ -68,14 +85,14 @@ fn main() {
             match gleam_scanners::scan_folder(p) {
                 Ok(games) => {
                     println!("  {} game(s)", games.len());
-                    games.iter().for_each(print_game);
+                    games.iter().for_each(|g| print_game(g, &[]));
                 }
                 Err(e) => println!("  error: {e}"),
             }
         } else {
             println!("\n== standalone_from_exe({arg})");
             match gleam_scanners::standalone_from_exe(p) {
-                Ok(g) => print_game(&g),
+                Ok(g) => print_game(&g, &[]),
                 Err(e) => println!("  error: {e}"),
             }
         }

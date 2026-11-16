@@ -1,7 +1,7 @@
 //! SQLite persistence for the library. One connection behind a mutex is
 //! plenty: writes are small and rare (imports, playtime ticks).
 
-use gleam_core::{DetectedGame, Game, LaunchSpec, Source};
+use gleam_core::{DetectedGame, Game, LaunchSpec, Source, UpdateState};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::Path;
 use std::sync::Mutex;
@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS games (
     playtime_secs INTEGER NOT NULL DEFAULT 0,
     last_played   INTEGER,
     added_at      INTEGER NOT NULL,
+    update_state  TEXT NOT NULL DEFAULT 'unknown',
+    account_id    TEXT,
+    account_locked INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, source_id)
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -35,8 +38,16 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 ";
 
+/// Columns added after the first release, applied to existing libraries.
+const ADDED_COLUMNS: &[(&str, &str)] = &[
+    ("update_state", "TEXT NOT NULL DEFAULT 'unknown'"),
+    ("account_id", "TEXT"),
+    ("account_locked", "INTEGER NOT NULL DEFAULT 0"),
+];
+
 const COLS: &str = "id, name, source, source_id, install_dir, exe_path, launch, uninstall, \
-                    hero_art, cover_art, icon, custom_art, playtime_secs, last_played, added_at";
+                    hero_art, cover_art, icon, custom_art, playtime_secs, last_played, added_at, \
+                    update_state, account_id";
 
 pub struct Db {
     conn: Mutex<Connection>,
@@ -73,7 +84,25 @@ fn row_to_game(row: &Row) -> DbResult<Game> {
         last_played: row.get(13)?,
         added_at: row.get(14)?,
         running: false,
+        update_state: UpdateState::parse(&row.get::<_, String>(15)?),
+        account_id: row.get(16)?,
     })
+}
+
+/// Brings a library created by an older Gleam up to the current schema.
+/// Only ever adds columns; nothing is dropped or rewritten.
+fn migrate(conn: &Connection) -> DbResult<()> {
+    let existing: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('games')")?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        names.collect::<DbResult<_>>()?
+    };
+    for (name, definition) in ADDED_COLUMNS {
+        if !existing.iter().any(|c| c == name) {
+            conn.execute_batch(&format!("ALTER TABLE games ADD COLUMN {name} {definition};"))?;
+        }
+    }
+    Ok(())
 }
 
 fn get_in(conn: &Connection, id: &str) -> DbResult<Option<Game>> {
@@ -86,6 +115,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Db { conn: Mutex::new(conn) })
     }
 
@@ -93,6 +123,7 @@ impl Db {
     pub fn in_memory() -> Db {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
         Db { conn: Mutex::new(conn) }
     }
 
@@ -110,6 +141,16 @@ impl Db {
 
     pub fn get(&self, id: &str) -> DbResult<Option<Game>> {
         get_in(&self.lock(), id)
+    }
+
+    pub fn get_by_source_id(&self, source: Source, source_id: &str) -> DbResult<Option<Game>> {
+        self.lock()
+            .query_row(
+                &format!("SELECT {COLS} FROM games WHERE source = ?1 AND source_id = ?2"),
+                params![source.as_str(), source_id],
+                row_to_game,
+            )
+            .optional()
     }
 
     pub fn has_source_id(&self, source: Source, source_id: &str) -> DbResult<bool> {
@@ -161,9 +202,22 @@ impl Db {
                                             WHEN ?8 IS NULL THEN last_played
                                             WHEN last_played IS NULL OR last_played < ?8 THEN ?8
                                             ELSE last_played
-                                        END
+                                        END,
+                        update_state  = ?9,
+                        account_id    = CASE WHEN account_locked = 1 THEN account_id ELSE COALESCE(?10, account_id) END
                      WHERE id = ?1",
-                    params![id, d.name, install_dir, exe_path, launch, uninstall, playtime, d.imported_last_played],
+                    params![
+                        id,
+                        d.name,
+                        install_dir,
+                        exe_path,
+                        launch,
+                        uninstall,
+                        playtime,
+                        d.imported_last_played,
+                        d.update_state.as_str(),
+                        d.account_id
+                    ],
                 )?;
                 (id, false)
             }
@@ -172,8 +226,8 @@ impl Db {
                 conn.execute(
                     "INSERT INTO games
                         (id, name, source, source_id, install_dir, exe_path, launch, uninstall,
-                         playtime_secs, last_played, added_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                         playtime_secs, last_played, added_at, update_state, account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         id,
                         d.name,
@@ -185,7 +239,9 @@ impl Db {
                         uninstall,
                         playtime,
                         d.imported_last_played,
-                        now
+                        now,
+                        d.update_state.as_str(),
+                        d.account_id
                     ],
                 )?;
                 (id, true)
@@ -268,6 +324,25 @@ impl Db {
         Ok(())
     }
 
+    /// Sets which launcher account the game should be played on. A value
+    /// chosen by the user sticks; `None` hands the choice back to the launcher's
+    /// own record, which the next library refresh fills in again.
+    pub fn set_account(&self, id: &str, account_id: Option<&str>) -> DbResult<()> {
+        self.lock().execute(
+            "UPDATE games SET account_id = ?2, account_locked = ?3 WHERE id = ?1",
+            params![id, account_id, account_id.is_some()],
+        )?;
+        Ok(())
+    }
+
+    /// The sources that have at least one game in the library.
+    pub fn sources_in_use(&self) -> DbResult<Vec<Source>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT DISTINCT source FROM games")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|s| s.ok()).filter_map(|s| Source::parse(&s)).collect())
+    }
+
     pub fn remove(&self, id: &str) -> DbResult<()> {
         self.lock().execute("DELETE FROM games WHERE id = ?1", params![id])?;
         Ok(())
@@ -307,6 +382,8 @@ mod tests {
             art: ArtHints::default(),
             imported_playtime_secs: playtime,
             imported_last_played: Some(1_700_000_000),
+            update_state: Default::default(),
+            account_id: None,
         }
     }
 
@@ -330,6 +407,63 @@ mod tests {
         assert_eq!(again.last_played, Some(1_800_000_000));
         assert_eq!(again.added_at, 10);
         assert_eq!(db.all_games().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_library_from_the_first_release_is_migrated_in_place() {
+        // The exact table 0.1.0 created, with one game in it.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE games (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, name_locked INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL, source_id TEXT NOT NULL, install_dir TEXT, exe_path TEXT,
+                exe_locked INTEGER NOT NULL DEFAULT 0, launch TEXT NOT NULL, uninstall TEXT,
+                hero_art TEXT, cover_art TEXT, icon TEXT, custom_art TEXT,
+                playtime_secs INTEGER NOT NULL DEFAULT 0, last_played INTEGER, added_at INTEGER NOT NULL,
+                UNIQUE (source, source_id));
+             INSERT INTO games (id, name, source, source_id, launch, playtime_secs, added_at)
+             VALUES ('g1', 'Old Game', 'steam', '10', '{"kind":"url","url":"steam://rungameid/10"}', 777, 5);"#,
+        )
+        .unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        // Running it again is harmless.
+        migrate(&conn).unwrap();
+        let db = Db { conn: Mutex::new(conn) };
+        let game = db.get("g1").unwrap().unwrap();
+        assert_eq!(game.playtime_secs, 777);
+        assert_eq!(game.update_state, UpdateState::Unknown);
+        assert_eq!(game.account_id, None);
+    }
+
+    #[test]
+    fn account_follows_the_launcher_until_the_user_chooses() {
+        let db = Db::in_memory();
+        let mut d = detected("Dead Cells", None);
+        d.account_id = Some("A".into());
+        d.update_state = UpdateState::Available;
+        let (g, _) = db.upsert_detected(&d, 1).unwrap();
+        assert_eq!(g.account_id.as_deref(), Some("A"));
+        assert_eq!(g.update_state, UpdateState::Available);
+
+        // The launcher's record changes: Gleam follows.
+        d.account_id = Some("B".into());
+        d.update_state = UpdateState::Current;
+        let (g, _) = db.upsert_detected(&d, 2).unwrap();
+        assert_eq!(g.account_id.as_deref(), Some("B"));
+        assert_eq!(g.update_state, UpdateState::Current);
+
+        // The user picks an account: it sticks across refreshes.
+        db.set_account(&g.id, Some("C")).unwrap();
+        let (g, _) = db.upsert_detected(&d, 3).unwrap();
+        assert_eq!(g.account_id.as_deref(), Some("C"));
+
+        // Back to automatic: the next refresh fills it in again.
+        db.set_account(&g.id, None).unwrap();
+        assert_eq!(db.get(&g.id).unwrap().unwrap().account_id, None);
+        let (g, _) = db.upsert_detected(&d, 4).unwrap();
+        assert_eq!(g.account_id.as_deref(), Some("B"));
+        assert_eq!(db.sources_in_use().unwrap(), vec![Source::Steam]);
     }
 
     #[test]

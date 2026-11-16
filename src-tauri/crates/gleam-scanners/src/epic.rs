@@ -120,6 +120,8 @@ pub fn scan_manifests(manifests_dir: &Path) -> Vec<DetectedGame> {
             art: ArtHints::default(),
             imported_playtime_secs: None,
             imported_last_played: None,
+            update_state: Default::default(),
+            account_id: None,
         });
     }
     games.sort_by_key(|g| g.name.to_lowercase());

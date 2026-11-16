@@ -10,6 +10,10 @@
 		epic: 'EG',
 		battlenet: 'BN',
 		riot: 'RG',
+		ubisoft: 'UB',
+		gog: 'GOG',
+		rockstar: 'RS',
+		xbox: 'XB',
 		standalone: 'SA'
 	};
 </script>

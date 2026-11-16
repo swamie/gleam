@@ -50,6 +50,10 @@
 		<span class="state">Running</span>
 	{:else if starting}
 		<span class="state">Starting</span>
+	{:else if game.updateState === 'available' || game.updateState === 'updating'}
+		<span class="needs-update" title={game.updateState === 'updating' ? 'Updating' : 'Update required'}>
+			<span class="sr-only">{game.updateState === 'updating' ? 'Updating' : 'Update required'}</span>
+		</span>
 	{/if}
 	<span class="mark"><SourceMark source={game.source} /></span>
 </div>
@@ -116,6 +120,14 @@
 	}
 	.selected .name {
 		font-weight: 550;
+	}
+	.needs-update {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--update);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--update) 18%, transparent);
 	}
 	.state {
 		flex: none;

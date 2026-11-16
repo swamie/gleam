@@ -10,6 +10,7 @@
 	import FilePlus from '@lucide/svelte/icons/file-plus';
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
 	import Settings from '@lucide/svelte/icons/settings';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { inApp } from '$lib/api';
 	import { library } from '$lib/state/library.svelte';
 	import { ui } from '$lib/state/ui.svelte';
@@ -36,7 +37,8 @@
 				{ label: 'Add a game manually', icon: FilePlus, onSelect: () => ui.openDialog({ kind: 'add', tab: 'manual' }) },
 				{ label: 'Scan folders', icon: FolderSearch, onSelect: () => ui.openDialog({ kind: 'add', tab: 'scan' }) },
 				{ kind: 'separator' },
-				{ label: 'Settings', icon: Settings, onSelect: () => ui.openDialog({ kind: 'settings' }) }
+				{ label: 'Settings', icon: Settings, onSelect: () => ui.openDialog({ kind: 'settings' }) },
+				{ label: 'Check for updates', icon: RefreshCw, onSelect: () => ui.openDialog({ kind: 'update' }) }
 			]
 		});
 	}

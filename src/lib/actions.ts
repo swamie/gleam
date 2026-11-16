@@ -6,6 +6,8 @@ import ImageMinus from '@lucide/svelte/icons/image-minus';
 import ImagePlus from '@lucide/svelte/icons/image-plus';
 import Pencil from '@lucide/svelte/icons/pencil';
 import Play from '@lucide/svelte/icons/play';
+import Square from '@lucide/svelte/icons/square';
+import UserRound from '@lucide/svelte/icons/user-round';
 import SquareTerminal from '@lucide/svelte/icons/square-terminal';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import XCircle from '@lucide/svelte/icons/circle-x';
@@ -96,12 +98,19 @@ export async function removeGame(game: Game): Promise<boolean> {
 
 export function gameMenu(game: Game): MenuEntry[] {
 	const entries: MenuEntry[] = [
-		{
-			label: game.running ? 'Running' : 'Play',
-			icon: Play,
-			disabled: game.running || library.starting.has(game.id),
-			onSelect: () => void library.play(game)
-		},
+		game.running
+			? {
+					label: 'Stop game…',
+					icon: Square,
+					disabled: library.stopping.has(game.id),
+					onSelect: () => ui.openDialog({ kind: 'stop', game })
+				}
+			: {
+					label: 'Play',
+					icon: Play,
+					disabled: library.starting.has(game.id),
+					onSelect: () => void library.play(game)
+				},
 		{
 			label: 'Open game files',
 			icon: FolderOpen,
@@ -117,7 +126,16 @@ export function gameMenu(game: Game): MenuEntry[] {
 	}
 	entries.push(
 		{ label: 'Change executable…', icon: SquareTerminal, onSelect: () => void changeExecutable(game) },
-		{ label: 'Rename…', icon: Pencil, onSelect: () => ui.openDialog({ kind: 'rename', game }) },
+		{ label: 'Rename…', icon: Pencil, onSelect: () => ui.openDialog({ kind: 'rename', game }) }
+	);
+	if (game.source === 'steam') {
+		entries.push({
+			label: 'Steam account…',
+			icon: UserRound,
+			onSelect: () => ui.openDialog({ kind: 'pickAccount', game })
+		});
+	}
+	entries.push(
 		{ kind: 'separator' },
 		{
 			label: 'Uninstall…',

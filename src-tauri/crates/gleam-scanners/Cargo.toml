@@ -1,6 +1,6 @@
 [package]
 name = "gleam-scanners"
-description = "Finds installed games from Steam, Epic Games, Battle.net, Riot Games and plain folders"
+description = "Finds installed games from Steam, Epic Games, Battle.net, Riot Games, Ubisoft Connect, GOG, Rockstar Games, the Xbox app and plain folders"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

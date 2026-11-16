@@ -54,6 +54,31 @@ mod imp {
         string(&open(hive, path, view)?, name)
     }
 
+    pub fn read_u32(hive: Hive, path: &str, name: &str, view: View) -> Option<u32> {
+        open(hive, path, view)?.get_value::<u32, _>(name).ok()
+    }
+
+    pub fn subkeys(hive: Hive, path: &str, view: View) -> Vec<String> {
+        open(hive, path, view).map(|k| k.enum_keys().flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn values(hive: Hive, path: &str, view: View) -> Option<RegValues> {
+        let key = open(hive, path, view)?;
+        let mut out = RegValues::new();
+        for (name, _) in key.enum_values().flatten() {
+            let v = key
+                .get_value::<String, _>(&name)
+                .map(|s| s.trim_end_matches('\0').to_string())
+                .ok()
+                .or_else(|| key.get_value::<u32, _>(&name).ok().map(|n| n.to_string()))
+                .or_else(|| key.get_value::<u64, _>(&name).ok().map(|n| n.to_string()));
+            if let Some(v) = v {
+                out.insert(name.to_ascii_lowercase(), v);
+            }
+        }
+        Some(out)
+    }
+
     pub fn uninstall_entries() -> Vec<UninstallEntry> {
         const PATH: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
         let mut out = Vec::new();
@@ -84,12 +109,38 @@ mod imp {
     pub fn read_string(_: Hive, _: &str, _: &str, _: View) -> Option<String> {
         None
     }
+    pub fn read_u32(_: Hive, _: &str, _: &str, _: View) -> Option<u32> {
+        None
+    }
+    pub fn subkeys(_: Hive, _: &str, _: View) -> Vec<String> {
+        Vec::new()
+    }
+    pub fn values(_: Hive, _: &str, _: View) -> Option<RegValues> {
+        None
+    }
     pub fn uninstall_entries() -> Vec<UninstallEntry> {
         Vec::new()
     }
 }
 
-pub use imp::{read_string, uninstall_entries};
+pub use imp::{read_string, read_u32, subkeys, uninstall_entries, values};
+
+/// The string and DWORD/QWORD values of one key, by lower-cased value name
+/// (numbers are rendered in decimal).
+pub type RegValues = std::collections::HashMap<String, String>;
+
+/// Every sub-key of `path` (one registry view) with its values.
+pub fn subkeys_with_values(hive: Hive, path: &str, view: View) -> Vec<(String, RegValues)> {
+    subkeys(hive, path, view)
+        .into_iter()
+        .filter_map(|name| values(hive, &format!(r"{path}\{name}"), view).map(|v| (name, v)))
+        .collect()
+}
+
+/// A value from a [`RegValues`] map, trimmed, `None` when empty.
+pub fn val<'a>(v: &'a RegValues, name: &str) -> Option<&'a str> {
+    v.get(&name.to_ascii_lowercase()).map(|s| s.trim()).filter(|s| !s.is_empty())
+}
 
 /// Reads a value from either registry view, 64-bit first.
 pub fn read_string_any(hive: Hive, path: &str, name: &str) -> Option<String> {

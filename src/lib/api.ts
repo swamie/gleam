@@ -8,7 +8,21 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { mockApi } from './mock';
-import type { Candidate, DetectedGame, Game, ImportResult, Settings, Source, SourceStatus } from './types';
+import type {
+	Candidate,
+	DetectedGame,
+	Game,
+	ImportResult,
+	LauncherAccount,
+	LaunchOutcome,
+	LaunchStatus,
+	Settings,
+	Source,
+	SourceStatus,
+	StopOutcome,
+	UpdateInfo,
+	UpdateProgress
+} from './types';
 
 export interface Api {
 	getGames(): Promise<Game[]>;
@@ -22,7 +36,25 @@ export interface Api {
 	addDetected(games: DetectedGame[]): Promise<Game[]>;
 	/** Adds one executable picked by hand. */
 	addStandalone(exePath: string): Promise<Game>;
-	launchGame(id: string): Promise<void>;
+	/**
+	 * Starts a game. Resolves at once; progress follows through onLaunchStatus
+	 * and the game's `running` flag. Unless `force` is true, a game whose
+	 * launcher is signed in to the wrong account is NOT started and the
+	 * mismatch is returned instead.
+	 */
+	launchGame(id: string, force?: boolean): Promise<LaunchOutcome>;
+	/** Switches Steam to the game's account (no password involved), then starts the game. */
+	switchAccountAndLaunch(id: string): Promise<void>;
+	/** Switches a launcher to another remembered account and starts it again. */
+	switchAccount(source: Source, accountId: string): Promise<void>;
+	/** The accounts a launcher has on this PC (empty when it keeps no readable list). */
+	listAccounts(source: Source): Promise<LauncherAccount[]>;
+	/** Sets the account a game should be played on; null follows the launcher's record again. */
+	setGameAccount(id: string, accountId: string | null): Promise<Game>;
+	/** Closes a running game: asks it to close, then ends it after ten seconds. */
+	stopGame(id: string): Promise<StopOutcome>;
+	/** Re-reads the launchers' records (pending updates, accounts) now. */
+	refreshLibrary(): Promise<void>;
 	/** Opens the game's install folder in Explorer. */
 	openGameFolder(id: string): Promise<void>;
 	/** Runs the game's own uninstaller. Rejects if none is known. */
@@ -38,10 +70,20 @@ export interface Api {
 	getSettings(): Promise<Settings>;
 	setSettings(settings: Settings): Promise<Settings>;
 
+	appVersion(): Promise<string>;
+	/** Asks GitHub for a newer Gleam release. Null means up to date. */
+	checkUpdate(): Promise<UpdateInfo | null>;
+	/** Downloads, verifies and installs the newest release; Gleam then restarts. */
+	installUpdate(): Promise<void>;
+
 	/** Fires when games were added or removed: refetch with getGames(). */
 	onGamesChanged(handler: () => void): Promise<() => void>;
 	/** Fires when one game changed (art, playtime, running state). */
 	onGameUpdated(handler: (game: Game) => void): Promise<() => void>;
+	/** Fires while a launch is being seen through (client starting, waiting, failed). */
+	onLaunchStatus(handler: (status: LaunchStatus) => void): Promise<() => void>;
+	/** Fires while an update downloads. */
+	onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void>;
 
 	/** Native file pickers. Resolve to null when the user cancels. */
 	pickExecutable(): Promise<string | null>;
@@ -56,7 +98,13 @@ const tauriApi: Api = {
 	scanFolder: (path) => invoke('scan_folder', { path }),
 	addDetected: (games) => invoke('add_detected', { games }),
 	addStandalone: (exePath) => invoke('add_standalone', { exePath }),
-	launchGame: (id) => invoke('launch_game', { id }),
+	launchGame: (id, force) => invoke('launch_game', { id, force: force ?? false }),
+	switchAccountAndLaunch: (id) => invoke('switch_account_and_launch', { id }),
+	switchAccount: (source, accountId) => invoke('switch_account', { source, accountId }),
+	listAccounts: (source) => invoke('list_accounts', { source }),
+	setGameAccount: (id, accountId) => invoke('set_game_account', { id, accountId }),
+	stopGame: (id) => invoke('stop_game', { id }),
+	refreshLibrary: () => invoke('refresh_library'),
 	openGameFolder: (id) => invoke('open_game_folder', { id }),
 	uninstallGame: (id) => invoke('uninstall_game', { id }),
 	setCustomArt: (id, imagePath) => invoke('set_custom_art', { id, imagePath }),
@@ -66,9 +114,14 @@ const tauriApi: Api = {
 	removeGame: (id) => invoke('remove_game', { id }),
 	getSettings: () => invoke('get_settings'),
 	setSettings: (settings) => invoke('set_settings', { settings }),
+	appVersion: () => invoke('app_version'),
+	checkUpdate: () => invoke('check_update'),
+	installUpdate: () => invoke('install_update'),
 
 	onGamesChanged: (handler) => listen('games-changed', () => handler()),
 	onGameUpdated: (handler) => listen<Game>('game-updated', (event) => handler(event.payload)),
+	onLaunchStatus: (handler) => listen<LaunchStatus>('launch-status', (event) => handler(event.payload)),
+	onUpdateProgress: (handler) => listen<UpdateProgress>('update-progress', (event) => handler(event.payload)),
 
 	pickExecutable: async () => {
 		const picked = await open({

@@ -11,15 +11,25 @@ import type {
 	DetectedGame,
 	Game,
 	ImportResult,
+	LauncherAccount,
 	LaunchSpec,
+	LaunchStatus,
 	Settings,
 	Source,
-	SourceStatus
+	SourceStatus,
+	UpdateProgress
 } from './types';
 import { hashString } from './art';
 import { mockHero, mockIcon } from './mockArt';
 
 const DAY = 86_400;
+
+/** Fake Steam accounts: two remembered, one that needs a sign-in. */
+const MOCK_ACCOUNTS: LauncherAccount[] = [
+	{ source: 'steam', id: '76561190000000001', login: 'main_account', displayName: 'Main', remembered: true, active: true },
+	{ source: 'steam', id: '76561190000000002', login: 'second_account', displayName: 'Second', remembered: true, active: false },
+	{ source: 'steam', id: '76561190000000003', login: 'old_account', displayName: 'Old one', remembered: false, active: false }
+];
 const nowSecs = () => Math.floor(Date.now() / 1000);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // JSON round-trip, like the real IPC boundary (also strips Svelte state proxies).
@@ -135,11 +145,16 @@ function detectedFromSeed(s: Seed): DetectedGame {
 			steamAppId: s.source === 'steam' ? Number(sourceId) : null
 		},
 		importedPlaytimeSecs: Math.round(s.hours * 3600),
-		importedLastPlayed: s.lastDays == null ? null : nowSecs() - s.lastDays * DAY - (h % 7200)
+		importedLastPlayed: s.lastDays == null ? null : nowSecs() - s.lastDays * DAY - (h % 7200),
+		// A few Steam games need an update or belong to the second account.
+		updateState: s.source !== 'steam' ? 'unknown' : h % 4 === 0 ? 'available' : 'current',
+		accountId: s.source === 'steam' ? (h % 3 === 0 ? MOCK_ACCOUNTS[1].id : MOCK_ACCOUNTS[0].id) : null
 	};
 }
 
 let nextId = 1;
+const MOCK_VERSION = '0.1.1';
+let mockUpdateInstalled = false;
 const originalHero = new Map<string, string | null>();
 
 function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
@@ -161,7 +176,9 @@ function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
 		playtimeSecs: d.importedPlaytimeSecs ?? 0,
 		lastPlayed: d.importedLastPlayed,
 		addedAt,
-		running: false
+		running: false,
+		updateState: d.updateState,
+		accountId: d.accountId
 	};
 }
 
@@ -176,13 +193,16 @@ if (!startEmpty) {
 	if (ow) ow.installDir = null;
 }
 
-let settings: Settings = { onlineArt: true, scanFolders: ['D:\\Games'] };
+let settings: Settings = { onlineArt: true, scanFolders: ['D:\\Games'], minimiseLaunchers: true, checkAccount: true };
 let battlenetFailedOnce = false;
 
 const changedHandlers = new Set<() => void>();
 const updatedHandlers = new Set<(g: Game) => void>();
 const fireChanged = () => changedHandlers.forEach((h) => h());
 const fireUpdated = (g: Game) => updatedHandlers.forEach((h) => h(clone(g)));
+const launchHandlers = new Set<(s: LaunchStatus) => void>();
+const progressHandlers = new Set<(p: UpdateProgress) => void>();
+const fireLaunch = (s: LaunchStatus) => launchHandlers.forEach((h) => h(clone(s)));
 
 function find(id: string): Game {
 	const g = games.find((x) => x.id === id);
@@ -245,7 +265,9 @@ function scanResults(path: string): Candidate[] {
 			uninstall: null,
 			art: { hero: null, cover: null, icon: null, steamAppId: null },
 			importedPlaytimeSecs: null,
-			importedLastPlayed: null
+			importedLastPlayed: null,
+			updateState: 'unknown',
+			accountId: null
 		};
 		const inLibrary = games.some(
 			(g) => (g.exePath ?? '').toLowerCase() === exePath.toLowerCase() || g.name.toLowerCase() === name.toLowerCase()
@@ -256,7 +278,9 @@ function scanResults(path: string): Candidate[] {
 
 // --- Running games ---------------------------------------------------------
 
-const RUN_MS = 20_000;
+const RUN_MS = 40_000;
+/** Timers of running mock games, so "Stop" can end them early. */
+const runTimers = new Map<string, ReturnType<typeof setInterval>>();
 const TICK_MS = 5_000;
 /** Playtime the mock adds per tick: sped up so the minutes visibly move. */
 const TICK_SECS = 60;
@@ -277,9 +301,11 @@ function runGame(id: string) {
 			if (Date.now() - started >= RUN_MS) {
 				cur.running = false;
 				clearInterval(timer);
+				runTimers.delete(id);
 			}
 			fireUpdated(cur);
 		}, TICK_MS);
+		runTimers.set(id, timer);
 	}, 1400);
 }
 
@@ -374,18 +400,79 @@ export const mockApi: Api = {
 			uninstall: null,
 			art: { hero: null, cover: null, icon: null, steamAppId: null },
 			importedPlaytimeSecs: null,
-			importedLastPlayed: null
+			importedLastPlayed: null,
+			updateState: 'unknown',
+			accountId: null
 		});
 		games.push(g);
 		fireChanged();
 		return clone(g);
 	},
 
-	launchGame: async (id) => {
+	launchGame: async (id, force) => {
 		await wait(200);
 		const g = find(id);
 		if (g.running) throw `${g.name} is already running`;
+		const active = MOCK_ACCOUNTS.find((a) => a.active)!;
+		if (!force && settings.checkAccount && g.source === 'steam' && g.accountId && g.accountId !== active.id) {
+			const expected = MOCK_ACCOUNTS.find((a) => a.id === g.accountId) ?? null;
+			return clone({ kind: 'accountMismatch' as const, expected, active, canSwitch: !!expected?.remembered });
+		}
+		fireLaunch({ id, state: 'starting', message: null });
+		if (g.source === 'riot') {
+			// Riot: pretend the client is waiting for a sign-in first.
+			setTimeout(() => fireLaunch({ id, state: 'waiting', message: `Riot Games is open but ${g.name} hasn't started. If it's asking you to sign in or update, do that; Gleam will start the game as soon as it can.` }), 2500);
+			setTimeout(() => runGame(id), 6000);
+		} else {
+			runGame(id);
+		}
+		return { kind: 'started' as const };
+	},
+
+	switchAccountAndLaunch: async (id) => {
+		await wait(1500);
+		const g = find(id);
+		const target = MOCK_ACCOUNTS.find((a) => a.id === g.accountId);
+		if (!target?.remembered) throw 'Steam has no remembered sign-in for that account. Sign in to it once in Steam with "Remember me" ticked.';
+		MOCK_ACCOUNTS.forEach((a) => (a.active = a.id === target.id));
+		fireLaunch({ id, state: 'starting', message: null });
 		runGame(id);
+	},
+
+	switchAccount: async (_source, accountId) => {
+		await wait(1500);
+		const target = MOCK_ACCOUNTS.find((a) => a.id === accountId);
+		if (!target?.remembered) throw 'Steam has no remembered sign-in for that account.';
+		MOCK_ACCOUNTS.forEach((a) => (a.active = a.id === accountId));
+	},
+
+	listAccounts: async (source) => {
+		await wait(150);
+		return source === 'steam' ? clone(MOCK_ACCOUNTS) : [];
+	},
+
+	setGameAccount: async (id, accountId) => {
+		await wait(150);
+		const g = find(id);
+		g.accountId = accountId ?? (g.source === 'steam' ? MOCK_ACCOUNTS[0].id : null);
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	stopGame: async (id) => {
+		const g = find(id);
+		if (!g.running) return 'notrunning';
+		await wait(1200);
+		const timer = runTimers.get(id);
+		if (timer) clearInterval(timer);
+		runTimers.delete(id);
+		g.running = false;
+		fireUpdated(g);
+		return 'closed';
+	},
+
+	refreshLibrary: async () => {
+		await wait(400);
 	},
 
 	openGameFolder: async (id) => {
@@ -456,6 +543,27 @@ export const mockApi: Api = {
 		return clone(settings);
 	},
 
+	appVersion: async () => MOCK_VERSION,
+	checkUpdate: async () => {
+		await wait(900);
+		if (mockUpdateInstalled) return null;
+		return {
+			currentVersion: MOCK_VERSION,
+			version: '0.2.0',
+			notes: 'A redesigned library view.\n\n- Grid view with cover art\n- Faster startup\n- Fixes for Battle.net launches'
+		};
+	},
+	installUpdate: async () => {
+		const total = 3_600_000;
+		for (let done = 0; done <= total; done += 400_000) {
+			await wait(250);
+			progressHandlers.forEach((h) => h({ downloaded: Math.min(done, total), total }));
+		}
+		await wait(600);
+		mockUpdateInstalled = true;
+		throw 'This is the browser preview: the real app would now install the update and restart.';
+	},
+
 	onGamesChanged: async (handler) => {
 		changedHandlers.add(handler);
 		return () => changedHandlers.delete(handler);
@@ -463,6 +571,14 @@ export const mockApi: Api = {
 	onGameUpdated: async (handler) => {
 		updatedHandlers.add(handler);
 		return () => updatedHandlers.delete(handler);
+	},
+	onLaunchStatus: async (handler) => {
+		launchHandlers.add(handler);
+		return () => launchHandlers.delete(handler);
+	},
+	onUpdateProgress: async (handler) => {
+		progressHandlers.add(handler);
+		return () => progressHandlers.delete(handler);
 	},
 
 	pickExecutable: async () => {

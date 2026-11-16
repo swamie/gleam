@@ -4,6 +4,8 @@
 -->
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Square from '@lucide/svelte/icons/square';
+	import { accounts, accountLabel } from '$lib/state/accounts.svelte';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import type { Game } from '$lib/types';
 	import { SOURCE_NAMES } from '$lib/types';
@@ -19,6 +21,11 @@
 	let moreBtn = $state<HTMLButtonElement | null>(null);
 	const moreOpen = $derived(ui.menu !== null && ui.menu.opener === moreBtn);
 	const sourceName = $derived(SOURCE_NAMES[game.source]);
+	const stopping = $derived(library.stopping.has(game.id));
+	const account = $derived(accounts.find(game.accountId));
+	const wrongAccount = $derived(
+		game.source === 'steam' && !!account && !!accounts.active && accounts.active.id !== account.id
+	);
 
 	const lastPlayedFull = $derived(
 		game.lastPlayed ? new Date(game.lastPlayed * 1000).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }) : undefined
@@ -44,11 +51,25 @@
 					<SourceMark source={game.source} labelled />
 					{#if game.running}
 						<span class="sep" aria-hidden="true">·</span><span class="running">Running now</span>
+					{:else if game.updateState === 'available'}
+						<span class="sep" aria-hidden="true">·</span><span class="update">Update required</span>
+					{:else if game.updateState === 'updating'}
+						<span class="sep" aria-hidden="true">·</span><span class="update">Updating</span>
 					{/if}
 				</p>
 				<h1 id="game-title" title={game.name}>{game.name}</h1>
 				<div class="actions">
 					<PlayButton {game} />
+					{#if game.running}
+						<button
+							type="button"
+							class="more stop"
+							disabled={stopping}
+							onclick={() => ui.openDialog({ kind: 'stop', game })}
+						>
+							<Square size={14} fill="currentColor" aria-hidden="true" />{stopping ? 'Closing…' : 'Stop'}
+						</button>
+					{/if}
 					<button
 						bind:this={moreBtn}
 						type="button"
@@ -81,6 +102,38 @@
 							{sourceName}
 						</button>
 					</dd>
+
+					{#if game.updateState !== 'unknown'}
+						<dt>Status</dt>
+						<dd>
+							{#if game.updateState === 'current'}
+								Up to date
+							{:else if game.updateState === 'updating'}
+								<span class="update">Updating in {sourceName}</span>
+							{:else}
+								<span class="update" title="{sourceName} updates it before it starts">Update required</span>
+							{/if}
+						</dd>
+					{/if}
+
+					{#if game.source === 'steam' && (game.accountId || accounts.steam.length > 1)}
+						<dt>Account</dt>
+						<dd>
+							<button
+								type="button"
+								class="link"
+								class:warn={wrongAccount}
+								title={wrongAccount
+									? 'Steam is signed in to a different account. Click to change which account this game uses.'
+									: 'Change which Steam account this game uses'}
+								onclick={() => ui.openDialog({ kind: 'pickAccount', game })}
+							>
+								<span class="truncate">
+									{account ? accountLabel(account) : game.accountId ? 'Another account (shared or not on this PC)' : 'Not set'}
+								</span>
+							</button>
+						</dd>
+					{/if}
 
 					<dt>Install location</dt>
 					<dd>
@@ -196,6 +249,20 @@
 	}
 	.sep {
 		color: var(--text-3);
+	}
+	.update {
+		color: var(--update);
+		font-weight: 600;
+	}
+	.link.warn {
+		color: var(--update);
+	}
+	.more.stop {
+		color: var(--danger);
+		border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+	}
+	.more.stop:disabled {
+		opacity: 0.6;
 	}
 	h1 {
 		margin: 0;

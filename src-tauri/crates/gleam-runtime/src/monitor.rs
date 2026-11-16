@@ -42,6 +42,8 @@ struct Shared {
     /// A replacement watch list waiting to be picked up by the thread.
     pending: Mutex<Option<Vec<Tracked>>>,
     running: Mutex<Vec<String>>,
+    /// Process ids seen for each running game at the last poll.
+    pids: Mutex<HashMap<String, Vec<u32>>>,
     /// Never sent on; dropping it (with the last handle) wakes the thread so
     /// it can exit without waiting out its sleep.
     _stop: mpsc::Sender<()>,
@@ -58,6 +60,7 @@ impl Monitor {
         let shared = Arc::new(Shared {
             pending: Mutex::new(None),
             running: Mutex::new(Vec::new()),
+            pids: Mutex::new(HashMap::new()),
             _stop: stop_tx,
         });
         let weak = Arc::downgrade(&shared);
@@ -79,6 +82,12 @@ impl Monitor {
     pub fn running(&self) -> Vec<String> {
         lock(&self.shared.running).clone()
     }
+
+    /// Process ids that belonged to game `id` at the last poll (empty when it
+    /// is not running). At most one poll interval out of date.
+    pub fn pids(&self, id: &str) -> Vec<u32> {
+        lock(&self.shared.pids).get(id).cloned().unwrap_or_default()
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -91,6 +100,7 @@ where
     F: Fn(MonitorEvent),
 {
     let mut system = sysinfo::System::new();
+    let mut real_paths = RealPaths::default();
     let mut matcher = Matcher::new(&[]);
     let mut tracker = Tracker::new(interval);
     let mut last_poll: Option<Instant> = None;
@@ -112,9 +122,11 @@ where
         if let Some(games) = lock(&shared.pending).take() {
             matcher = Matcher::new(&games);
         }
-        let processes = if matcher.is_empty() { Vec::new() } else { list_processes(&mut system) };
-        let running = matcher.running(&processes);
+        let processes = if matcher.is_empty() { Vec::new() } else { list_processes(&mut system, &mut real_paths) };
+        let by_game = matcher.running_pids(&processes);
+        let running: HashSet<String> = by_game.keys().cloned().collect();
         let events = tracker.step(&running, &matcher.ids, elapsed, busy);
+        *lock(&shared.pids) = by_game;
         // Publish before notifying, so a callback that asks `running()` sees
         // the new state.
         *lock(&shared.running) = tracker.running_ids();
@@ -134,8 +146,37 @@ where
     }
 }
 
+/// Remembers where executables started through a folder link really live.
+///
+/// Xbox / Microsoft Store games are started through
+/// `C:\Program Files\WindowsApps\<package>`, which is a link to the real
+/// install folder (e.g. `D:\XboxGames\<Title>\Content`), and Windows reports
+/// the link path for the process. Resolving it lets the game be matched to
+/// its install folder. Only paths under `WindowsApps` are resolved, and each
+/// one only once.
+#[derive(Default)]
+struct RealPaths {
+    cache: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl RealPaths {
+    fn resolve(&mut self, exe: &Path) -> PathBuf {
+        if !exe.to_string_lossy().to_lowercase().contains("\\windowsapps\\") {
+            return exe.to_path_buf();
+        }
+        if self.cache.len() > 512 {
+            self.cache.clear();
+        }
+        self.cache
+            .entry(exe.to_path_buf())
+            .or_insert_with(|| std::fs::canonicalize(exe).ok())
+            .clone()
+            .unwrap_or_else(|| exe.to_path_buf())
+    }
+}
+
 /// Refreshes only the process list and each process's executable path.
-fn list_processes(system: &mut sysinfo::System) -> Vec<ProcessInfo> {
+fn list_processes(system: &mut sysinfo::System, real_paths: &mut RealPaths) -> Vec<ProcessInfo> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -148,7 +189,7 @@ fn list_processes(system: &mut sysinfo::System) -> Vec<ProcessInfo> {
         .map(|p| ProcessInfo {
             pid: p.pid().as_u32(),
             name: p.name().to_string_lossy().into_owned(),
-            exe_path: p.exe().filter(|e| !e.as_os_str().is_empty()).map(Path::to_path_buf),
+            exe_path: p.exe().filter(|e| !e.as_os_str().is_empty()).map(|e| real_paths.resolve(e)),
         })
         .collect()
 }
@@ -206,7 +247,6 @@ pub(crate) fn is_helper(file_name: &str) -> bool {
 /// One entry of the process list.
 #[derive(Debug, Clone)]
 pub(crate) struct ProcessInfo {
-    #[allow(dead_code)]
     pub pid: u32,
     /// File name as reported by the OS, e.g. `Game.exe`.
     pub name: String,
@@ -311,13 +351,20 @@ impl Matcher {
     }
 
     fn running(&self, processes: &[ProcessInfo]) -> HashSet<String> {
-        let mut out = HashSet::new();
+        self.running_pids(processes).into_keys().collect()
+    }
+
+    /// Like [`Matcher::running`], with the process ids behind each game.
+    fn running_pids(&self, processes: &[ProcessInfo]) -> HashMap<String, Vec<u32>> {
+        let mut out: HashMap<String, Vec<u32>> = HashMap::new();
         for p in processes {
             match &p.exe_path {
                 Some(exe) => {
                     let comps = components(exe);
                     if let Some(ids) = self.by_exe.get(&comps) {
-                        out.extend(ids.iter().cloned());
+                        for id in ids {
+                            out.entry(id.clone()).or_default().push(p.pid);
+                        }
                         continue;
                     }
                     let file = comps.last().map(String::as_str).unwrap_or(p.name.as_str());
@@ -333,7 +380,7 @@ impl Matcher {
                         }
                         if comps.len() > dir.len() && comps.starts_with(dir) {
                             best = Some(dir.len());
-                            out.insert(id.clone());
+                            out.entry(id.clone()).or_default().push(p.pid);
                         }
                     }
                 }
@@ -343,7 +390,7 @@ impl Matcher {
                     }
                     // Only trust a bare name when exactly one game uses it.
                     if let Some([id]) = self.by_name.get(&exe_stem(&p.name)).map(Vec::as_slice) {
-                        out.insert(id.clone());
+                        out.entry(id.clone()).or_default().push(p.pid);
                     }
                 }
             }

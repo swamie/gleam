@@ -16,12 +16,25 @@ pub enum Source {
     Epic,
     BattleNet,
     Riot,
+    Ubisoft,
+    Gog,
+    Rockstar,
+    Xbox,
     Standalone,
 }
 
 impl Source {
     /// Every source that has an importable library (i.e. everything but standalone).
-    pub const LIBRARIES: [Source; 4] = [Source::Steam, Source::Epic, Source::BattleNet, Source::Riot];
+    pub const LIBRARIES: [Source; 8] = [
+        Source::Steam,
+        Source::Epic,
+        Source::BattleNet,
+        Source::Riot,
+        Source::Ubisoft,
+        Source::Gog,
+        Source::Rockstar,
+        Source::Xbox,
+    ];
 
     /// Stable identifier, identical to the serde representation.
     pub fn as_str(self) -> &'static str {
@@ -30,6 +43,10 @@ impl Source {
             Source::Epic => "epic",
             Source::BattleNet => "battlenet",
             Source::Riot => "riot",
+            Source::Ubisoft => "ubisoft",
+            Source::Gog => "gog",
+            Source::Rockstar => "rockstar",
+            Source::Xbox => "xbox",
             Source::Standalone => "standalone",
         }
     }
@@ -40,6 +57,10 @@ impl Source {
             "epic" => Source::Epic,
             "battlenet" => Source::BattleNet,
             "riot" => Source::Riot,
+            "ubisoft" => Source::Ubisoft,
+            "gog" => Source::Gog,
+            "rockstar" => Source::Rockstar,
+            "xbox" => Source::Xbox,
             "standalone" => Source::Standalone,
             _ => return None,
         })
@@ -51,9 +72,69 @@ impl Source {
             Source::Epic => "Epic Games",
             Source::BattleNet => "Battle.net",
             Source::Riot => "Riot Games",
+            Source::Ubisoft => "Ubisoft Connect",
+            Source::Gog => "GOG",
+            Source::Rockstar => "Rockstar Games",
+            Source::Xbox => "Xbox",
             Source::Standalone => "Standalone",
         }
     }
+}
+
+/// Whether the installed copy of a game is current, as far as the launcher's
+/// own local records say. Gleam never contacts a launcher's servers for this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateState {
+    /// The launcher's records give no answer (or Gleam can't read them).
+    #[default]
+    Unknown,
+    /// Fully installed and up to date.
+    Current,
+    /// An update is required before the game can be played.
+    Available,
+    /// An update or install is downloading / being applied right now.
+    Updating,
+}
+
+impl UpdateState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdateState::Unknown => "unknown",
+            UpdateState::Current => "current",
+            UpdateState::Available => "available",
+            UpdateState::Updating => "updating",
+        }
+    }
+
+    pub fn parse(s: &str) -> UpdateState {
+        match s {
+            "current" => UpdateState::Current,
+            "available" => UpdateState::Available,
+            "updating" => UpdateState::Updating,
+            _ => UpdateState::Unknown,
+        }
+    }
+}
+
+/// An account a launcher knows about on this PC. Read from the launcher's
+/// own records; Gleam never sees or stores a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherAccount {
+    pub source: Source,
+    /// Stable id within the launcher (Steam: the 64-bit SteamID as a string).
+    pub id: String,
+    /// The sign-in name (Steam: account name).
+    pub login: String,
+    /// The public / profile name, when the launcher records one.
+    pub display_name: String,
+    /// The launcher holds a remembered session for it, so it can be switched
+    /// to without typing a password.
+    pub remembered: bool,
+    /// This is the account currently signed in (or the one the launcher will
+    /// sign in as when it next starts).
+    pub active: bool,
 }
 
 /// How to start (or uninstall) something. Gleam never touches game files; it
@@ -112,6 +193,13 @@ pub struct DetectedGame {
     /// Last-played unix timestamp (seconds) recorded by the source launcher.
     #[serde(default)]
     pub imported_last_played: Option<i64>,
+    /// Whether the launcher says the game needs an update.
+    #[serde(default)]
+    pub update_state: UpdateState,
+    /// Id of the launcher account this install belongs to, when the launcher
+    /// records it (see [`LauncherAccount::id`]). Steam: the manifest's `LastOwner`.
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
 /// Whether a launcher is installed on this machine.
@@ -148,4 +236,8 @@ pub struct Game {
     pub added_at: i64,
     /// True while one of the game's processes is running.
     pub running: bool,
+    pub update_state: UpdateState,
+    /// The launcher account this game should be played on, if known
+    /// (see [`LauncherAccount::id`]). Pre-filled from the launcher, user-editable.
+    pub account_id: Option<String>,
 }

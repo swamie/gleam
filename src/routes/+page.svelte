@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { api, inApp } from '$lib/api';
 	import { library } from '$lib/state/library.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 	import Backdrop from '$lib/components/Backdrop.svelte';
@@ -15,7 +16,21 @@
 
 	let searchRequest = $state(0);
 
-	onMount(() => library.init());
+	onMount(() => {
+		const dispose = library.init();
+		// Quietly look for a newer release once per start (the real app only).
+		if (inApp) {
+			api.checkUpdate().then(
+				(update) => {
+					if (update) {
+						ui.toast(`Gleam ${update.version} is available. Open the … menu and choose Check for updates.`, 'info', 10_000);
+					}
+				},
+				() => {}
+			);
+		}
+		return dispose;
+	});
 
 	// Keep a valid selection as the list is filtered or changes.
 	$effect(() => {

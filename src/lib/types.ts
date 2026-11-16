@@ -1,18 +1,86 @@
 // Mirrors src-tauri/crates/gleam-core/src/lib.rs and the command payloads in
 // src-tauri/src/commands.rs. Keep the two in sync.
 
-export type Source = 'steam' | 'epic' | 'battlenet' | 'riot' | 'standalone';
+export type Source =
+	| 'steam'
+	| 'epic'
+	| 'battlenet'
+	| 'riot'
+	| 'ubisoft'
+	| 'gog'
+	| 'rockstar'
+	| 'xbox'
+	| 'standalone';
 
 /** Sources that have an importable library. */
-export const LIBRARY_SOURCES: Source[] = ['steam', 'epic', 'battlenet', 'riot'];
+export const LIBRARY_SOURCES: Source[] = ['steam', 'epic', 'battlenet', 'riot', 'ubisoft', 'gog', 'rockstar', 'xbox'];
 
 export const SOURCE_NAMES: Record<Source, string> = {
 	steam: 'Steam',
 	epic: 'Epic Games',
 	battlenet: 'Battle.net',
 	riot: 'Riot Games',
+	ubisoft: 'Ubisoft Connect',
+	gog: 'GOG',
+	rockstar: 'Rockstar Games',
+	xbox: 'Xbox',
 	standalone: 'Standalone'
 };
+
+/**
+ * Whether the installed copy is current, according to the launcher's own
+ * local records. `unknown` when the launcher keeps no readable record.
+ */
+export type UpdateState = 'unknown' | 'current' | 'available' | 'updating';
+
+/** An account a launcher knows about on this PC. Never includes a password. */
+export interface LauncherAccount {
+	source: Source;
+	/** Stable id within the launcher (Steam: the 64-bit SteamID). */
+	id: string;
+	/** Sign-in name. */
+	login: string;
+	/** Profile name. */
+	displayName: string;
+	/** The launcher holds a remembered session, so Gleam can switch to it. */
+	remembered: boolean;
+	/** Signed in now (or the one the launcher signs in as when it starts). */
+	active: boolean;
+}
+
+/** Result of asking to play a game. */
+export type LaunchOutcome =
+	| { kind: 'started' }
+	| {
+			kind: 'accountMismatch';
+			/** The account the game belongs to; null if the launcher no longer lists it. */
+			expected: LauncherAccount | null;
+			active: LauncherAccount;
+			/** Gleam can switch to `expected` without a password. */
+			canSwitch: boolean;
+	  };
+
+/** Progress of a launch that Gleam is seeing through. */
+export interface LaunchStatus {
+	id: string;
+	state: 'starting' | 'waiting' | 'failed' | 'done';
+	message: string | null;
+}
+
+/** How a stop request ended. */
+export type StopOutcome = 'notrunning' | 'closed' | 'forced';
+
+export interface UpdateInfo {
+	currentVersion: string;
+	version: string;
+	/** Release notes (Markdown), when the release has them. */
+	notes: string | null;
+}
+
+export interface UpdateProgress {
+	downloaded: number;
+	total: number | null;
+}
 
 export type LaunchSpec =
 	| { kind: 'url'; url: string }
@@ -37,6 +105,8 @@ export interface DetectedGame {
 	art: ArtHints;
 	importedPlaytimeSecs: number | null;
 	importedLastPlayed: number | null;
+	updateState: UpdateState;
+	accountId: string | null;
 }
 
 /** A game in the library. */
@@ -63,6 +133,9 @@ export interface Game {
 	addedAt: number;
 	/** True while one of the game's processes is running. */
 	running: boolean;
+	updateState: UpdateState;
+	/** The launcher account this game should be played on (LauncherAccount.id), if known. */
+	accountId: string | null;
 }
 
 export interface SourceStatus {
@@ -91,4 +164,8 @@ export interface Settings {
 	onlineArt: boolean;
 	/** Folders, on any drive, that are scanned for standalone games. */
 	scanFolders: string[];
+	/** Minimise the store client's windows once a game is running. */
+	minimiseLaunchers: boolean;
+	/** Check the signed-in launcher account before launching. */
+	checkAccount: boolean;
 }

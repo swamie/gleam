@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Gleam",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "app.gleam.launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -31,8 +31,18 @@
       }
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEMjJFM0IzMzQyNDM4OUEKUldTYU9DUTBzK01pZlhLb2ZweUU1MDcrSno3VVRnLzh4cDRkM3VSampYNGl5bmNKS21TVVFTV3MK",
+      "endpoints": ["https://github.com/swamie/gleam/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "category": "Game",
     "shortDescription": "A universal game launcher",

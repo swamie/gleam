@@ -3,7 +3,8 @@
 
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '$lib/api';
-import type { Game, Source } from '$lib/types';
+import type { Game, LaunchStatus, Source } from '$lib/types';
+import { accounts } from './accounts.svelte';
 import { ui } from './ui.svelte';
 
 export type SortKey = 'name' | 'lastPlayed' | 'playtime' | 'added';
@@ -15,12 +16,28 @@ export const SORT_LABELS: Record<SortKey, string> = {
 	added: 'Recently added'
 };
 
-export const SOURCE_ORDER: Source[] = ['steam', 'epic', 'battlenet', 'riot', 'standalone'];
+export const SOURCE_ORDER: Source[] = [
+	'steam',
+	'epic',
+	'battlenet',
+	'riot',
+	'ubisoft',
+	'gog',
+	'rockstar',
+	'xbox',
+	'standalone'
+];
 
 const SELECTED_KEY = 'gleam.selectedGame';
 const SORT_KEY = 'gleam.sort';
-/** How long "Starting…" may show before we give up waiting for `running`. */
-const STARTING_TIMEOUT_MS = 10_000;
+/**
+ * How long "Starting…" may show before we give up waiting for `running`.
+ * While the backend is still seeing a launch through (starting a client,
+ * waiting for a sign-in) it can legitimately take minutes; once the backend
+ * says it is done, the game should appear soon.
+ */
+const STARTING_TIMEOUT_MS = 5 * 60_000;
+const STARTING_AFTER_DONE_MS = 90_000;
 
 function readStorage(key: string): string | null {
 	try {
@@ -72,11 +89,23 @@ class LibraryStore {
 	sort = $state<SortKey>((readStorage(SORT_KEY) as SortKey | null) ?? 'name');
 	/** Games whose launch was requested and which are not running yet. */
 	starting = new SvelteSet<string>();
+	/** Games being closed right now. */
+	stopping = new SvelteSet<string>();
 	/** Ticks once a minute so "Today"/"Yesterday" stay correct. */
 	now = $state(Date.now());
 
 	counts = $derived.by(() => {
-		const c: Record<Source, number> = { steam: 0, epic: 0, battlenet: 0, riot: 0, standalone: 0 };
+		const c: Record<Source, number> = {
+			steam: 0,
+			epic: 0,
+			battlenet: 0,
+			riot: 0,
+			ubisoft: 0,
+			gog: 0,
+			rockstar: 0,
+			xbox: 0,
+			standalone: 0
+		};
 		for (const g of this.games) c[g.source]++;
 		return c;
 	});
@@ -167,7 +196,9 @@ class LibraryStore {
 			p.then((u) => (disposed ? u() : unsubs.push(u))).catch((e) => ui.error(e));
 		keep(api.onGamesChanged(() => void this.refresh()));
 		keep(api.onGameUpdated((g) => this.updateGame(g)));
+		keep(api.onLaunchStatus((s) => this.#onLaunchStatus(s)));
 		void this.refresh();
+		void accounts.load();
 		const tick = setInterval(() => (this.now = Date.now()), 60_000);
 		return () => {
 			disposed = true;
@@ -183,19 +214,86 @@ class LibraryStore {
 		this.#startTimers.delete(id);
 	}
 
-	async play(game: Game): Promise<void> {
+	#armStartTimer(id: string, ms: number) {
+		const old = this.#startTimers.get(id);
+		if (old) clearTimeout(old);
+		this.#startTimers.set(
+			id,
+			setTimeout(() => this.#clearStarting(id), ms)
+		);
+	}
+
+	#onLaunchStatus(status: LaunchStatus) {
+		switch (status.state) {
+			case 'starting':
+				if (status.message) ui.toast(status.message);
+				break;
+			case 'waiting':
+				if (status.message) ui.toast(status.message, 'info', 12_000);
+				break;
+			case 'failed':
+				this.#clearStarting(status.id);
+				ui.toast(status.message ?? 'The game could not be started', 'error', 10_000);
+				break;
+			case 'done':
+				// The launch command went through; the game should show up soon.
+				if (this.starting.has(status.id)) this.#armStartTimer(status.id, STARTING_AFTER_DONE_MS);
+				break;
+		}
+	}
+
+	/**
+	 * Starts a game. When its launcher is signed in to the wrong account the
+	 * game is not started and a dialog asks what to do; `force` skips that check.
+	 */
+	async play(game: Game, force = false): Promise<void> {
 		if (game.running || this.starting.has(game.id)) return;
 		this.starting.add(game.id);
 		try {
-			await api.launchGame(game.id);
+			const outcome = await api.launchGame(game.id, force);
+			if (outcome.kind === 'accountMismatch') {
+				this.#clearStarting(game.id);
+				ui.openDialog({ kind: 'account', game, outcome });
+				return;
+			}
 			// Wait for the backend to report the game running, but never forever.
-			this.#startTimers.set(
-				game.id,
-				setTimeout(() => this.#clearStarting(game.id), STARTING_TIMEOUT_MS)
-			);
+			this.#armStartTimer(game.id, STARTING_TIMEOUT_MS);
 		} catch (e) {
 			this.#clearStarting(game.id);
 			ui.error(e);
+		}
+	}
+
+	/** Switches the launcher to the game's account, then starts the game. */
+	async switchAndPlay(game: Game): Promise<boolean> {
+		if (this.starting.has(game.id)) return false;
+		this.starting.add(game.id);
+		try {
+			await api.switchAccountAndLaunch(game.id);
+			this.#armStartTimer(game.id, STARTING_TIMEOUT_MS);
+			void accounts.load();
+			return true;
+		} catch (e) {
+			this.#clearStarting(game.id);
+			ui.error(e);
+			return false;
+		}
+	}
+
+	/** Closes a running game. Resolves true when the request went through. */
+	async stop(game: Game): Promise<boolean> {
+		if (this.stopping.has(game.id)) return false;
+		this.stopping.add(game.id);
+		try {
+			const outcome = await api.stopGame(game.id);
+			if (outcome === 'forced') ui.toast(`${game.name} didn't close by itself, so Gleam ended it`);
+			else if (outcome === 'closed') ui.toast(`Closed ${game.name}`);
+			return true;
+		} catch (e) {
+			ui.error(e);
+			return false;
+		} finally {
+			this.stopping.delete(game.id);
 		}
 	}
 }

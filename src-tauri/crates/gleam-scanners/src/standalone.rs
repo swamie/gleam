@@ -305,6 +305,8 @@ fn make_game(install_dir: PathBuf, exe: PathBuf, name: String, entries: &[Uninst
         art: ArtHints::default(),
         imported_playtime_secs: None,
         imported_last_played: None,
+        update_state: Default::default(),
+        account_id: None,
     }
 }
 
@@ -473,6 +475,8 @@ pub fn standalone_from_exe_with(exe: &Path, entries: &[UninstallEntry]) -> Resul
                 art: ArtHints::default(),
                 imported_playtime_secs: None,
                 imported_last_played: None,
+                update_state: Default::default(),
+                account_id: None,
             })
         }
         "bat" | "cmd" => {
@@ -490,6 +494,8 @@ pub fn standalone_from_exe_with(exe: &Path, entries: &[UninstallEntry]) -> Resul
                 art: ArtHints::default(),
                 imported_playtime_secs: None,
                 imported_last_played: None,
+                update_state: Default::default(),
+                account_id: None,
             })
         }
         _ => {
@@ -507,6 +513,8 @@ pub fn standalone_from_exe_with(exe: &Path, entries: &[UninstallEntry]) -> Resul
                 art: ArtHints::default(),
                 imported_playtime_secs: None,
                 imported_last_played: None,
+                update_state: Default::default(),
+                account_id: None,
             })
         }
     }

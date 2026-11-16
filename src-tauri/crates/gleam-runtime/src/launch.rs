@@ -2,8 +2,10 @@
 //! the OS shell. Nothing here writes to disk.
 
 use super::RuntimeError;
-use gleam_core::LaunchSpec;
+use crate::{clients, procs};
+use gleam_core::{LaunchSpec, Source};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Opens a URL with the OS shell or starts an executable in place
 /// (detached; Gleam does not wait for it).
@@ -42,6 +44,126 @@ pub fn run(spec: &LaunchSpec) -> Result<(), RuntimeError> {
             sys::start(path, args, &params, dir.as_deref())
         }
     }
+}
+
+/// Progress reports from [`start_game`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchNote {
+    /// The store client was not running and is being started first.
+    StartingClient,
+    /// The client is up but the game has not appeared yet; it is most likely
+    /// waiting for the user (a sign-in, an update, a prompt).
+    WaitingForClient,
+}
+
+/// Starts a game and, for store clients that need it, sees the launch through.
+///
+/// Most launches are a single [`run`]. Two clients need more care:
+///
+/// - **Battle.net** ignores `--exec="launch …"` unless it is already running
+///   and loaded, so it is started first and given time to come up.
+/// - **Riot Client** drops a `--launch-product` request when nobody is signed
+///   in, and does not pick it up again after the sign-in.
+///
+/// For both, the launch command is sent again at growing intervals until
+/// `game_running` reports the game, the client is closed, or about four
+/// minutes have passed. This call blocks for that long, so run it off the UI
+/// thread. `note` is called from the same thread.
+pub fn start_game(
+    source: Source,
+    spec: &LaunchSpec,
+    game_running: &dyn Fn() -> bool,
+    note: &dyn Fn(LaunchNote),
+) -> Result<(), RuntimeError> {
+    let secs = |list: &[u64]| list.iter().map(|s| Duration::from_secs(*s)).collect::<Vec<_>>();
+    match (source, spec) {
+        (Source::BattleNet, LaunchSpec::Exe { path, args, .. }) if is_named(path, "battle.net.exe") && !args.is_empty() => {
+            if clients::running_pids(Source::BattleNet).is_empty() {
+                note(LaunchNote::StartingClient);
+                run(&LaunchSpec::Exe { path: path.clone(), args: Vec::new(), cwd: None })?;
+                // Loaded once its window is up. A client set to start in the
+                // tray never shows one, so settle for "running" after a while.
+                wait_until(Duration::from_secs(45), || {
+                    procs::has_visible_window(&clients::running_pids(Source::BattleNet))
+                });
+                if clients::running_pids(Source::BattleNet).is_empty() {
+                    return Err(RuntimeError::Other("Battle.net did not start".into()));
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            send_until_running(
+                &|| run(spec),
+                game_running,
+                &|| !clients::running_pids(Source::BattleNet).is_empty(),
+                note,
+                &secs(&[20, 20, 30, 30, 40, 40, 40]),
+                "Battle.net",
+            )
+        }
+        (Source::Riot, LaunchSpec::Exe { path, args, .. })
+            if is_named(path, "riotclientservices.exe") && args.iter().any(|a| a.starts_with("--launch-product")) =>
+        {
+            send_until_running(
+                &|| run(spec),
+                game_running,
+                &|| !clients::running_pids(Source::Riot).is_empty(),
+                note,
+                &secs(&[45, 20, 20, 30, 30, 40, 40]),
+                "The Riot Client",
+            )
+        }
+        _ => run(spec),
+    }
+}
+
+fn is_named(path: &Path, file_name: &str) -> bool {
+    path.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(file_name))
+}
+
+/// Polls `done` until it is true or `timeout` passes.
+fn wait_until(timeout: Duration, done: impl Fn() -> bool) -> bool {
+    let step = Duration::from_millis(500).min(timeout / 4).max(Duration::from_millis(1));
+    let end = Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Sends a launch command, waits, and sends it again until the game shows up.
+/// `waits[n]` is how long to wait after the n-th send.
+fn send_until_running(
+    send: &dyn Fn() -> Result<(), RuntimeError>,
+    game_running: &dyn Fn() -> bool,
+    client_running: &dyn Fn() -> bool,
+    note: &dyn Fn(LaunchNote),
+    waits: &[Duration],
+    client: &str,
+) -> Result<(), RuntimeError> {
+    for (attempt, wait) in waits.iter().enumerate() {
+        if game_running() {
+            return Ok(());
+        }
+        send()?;
+        if wait_until(*wait, game_running) {
+            return Ok(());
+        }
+        // The user closed the client: they changed their mind.
+        if !client_running() {
+            return Err(RuntimeError::Other(format!("{client} was closed before the game started")));
+        }
+        if attempt == 0 {
+            note(LaunchNote::WaitingForClient);
+        }
+    }
+    Err(RuntimeError::Other(format!(
+        "{client} is open but the game did not start. Finish any sign-in or update there, then press Play again."
+    )))
 }
 
 /// Opens `path` in the system file manager.
@@ -351,6 +473,61 @@ mod tests {
         assert!(validate_url("steam:").is_err());
         assert!(validate_url("1steam://x").is_err());
         assert!(validate_url("no scheme here").is_err());
+    }
+
+    #[test]
+    fn launch_is_resent_until_the_game_appears() {
+        use std::cell::Cell;
+        let sends = Cell::new(0);
+        let notes = Cell::new(0);
+        let ms = Duration::from_millis;
+        // The game shows up only after the third send.
+        let result = send_until_running(
+            &|| {
+                sends.set(sends.get() + 1);
+                Ok(())
+            },
+            &|| sends.get() >= 3,
+            &|| true,
+            &|_| notes.set(notes.get() + 1),
+            &[ms(5), ms(5), ms(5), ms(5)],
+            "Client",
+        );
+        assert!(result.is_ok());
+        assert_eq!(sends.get(), 3);
+        assert_eq!(notes.get(), 1, "the waiting note is sent once");
+    }
+
+    #[test]
+    fn launch_gives_up_when_the_client_is_closed_or_time_runs_out() {
+        use std::cell::Cell;
+        let ms = Duration::from_millis;
+        let sends = Cell::new(0);
+        let count = || {
+            sends.set(sends.get() + 1);
+            Ok(())
+        };
+        let closed = send_until_running(&count, &|| false, &|| false, &|_| {}, &[ms(5), ms(5)], "Battle.net");
+        assert!(closed.unwrap_err().to_string().contains("was closed"));
+        assert_eq!(sends.get(), 1);
+
+        sends.set(0);
+        let timed_out = send_until_running(&count, &|| false, &|| true, &|_| {}, &[ms(5), ms(5)], "Battle.net");
+        assert!(timed_out.unwrap_err().to_string().contains("did not start"));
+        assert_eq!(sends.get(), 2);
+
+        // Already running: nothing is sent at all.
+        sends.set(0);
+        assert!(send_until_running(&count, &|| true, &|| true, &|_| {}, &[ms(5)], "x").is_ok());
+        assert_eq!(sends.get(), 0);
+    }
+
+    #[test]
+    fn plain_sources_launch_once() {
+        // A launch for a source without special handling is a single `run`,
+        // so an invalid URL fails immediately instead of retrying.
+        let spec = LaunchSpec::Url { url: "not a url".into() };
+        assert!(start_game(Source::Steam, &spec, &|| false, &|_| {}).is_err());
     }
 
     #[test]
