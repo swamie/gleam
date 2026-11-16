@@ -18,6 +18,7 @@ pub enum RuntimeError {
 
 pub mod art;
 pub mod clients;
+pub mod epic_playtime;
 mod imaging;
 pub mod launch;
 pub mod monitor;

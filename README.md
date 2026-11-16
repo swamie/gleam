@@ -22,6 +22,7 @@ Gleam is a lightweight universal game launcher for Windows, written primarily in
 - **Self-updating** – "Check for updates" downloads a signed installer from this repository's releases, installs it and restarts.
 - **Standalone games** – add a single executable, or scan whole folders of games.
 - **Playtime and last played** – tracked by watching the game's process, so it also counts sessions started outside Gleam (while Gleam is open). Existing Steam playtime is imported.
+- **Epic playtime import** – a one-time import of the playtime Epic has on record. You sign in on Epic's own website and paste a single-use code; Gleam never sees your password and keeps nothing from the sign-in. This uses Epic's launcher service, which is not an official public API and may change.
 - **Launches through the right client** – store games start through their own launcher so DRM, online sign-in and cloud saves keep working.
 - **Right-click menu** – play, open the game's files, change or reset splash art, change the executable, rename, uninstall (runs the game's own uninstaller), remove from Gleam.
 - **Search and filter** – collapsible search, filter by launcher tag, sort by name, last played, most played or recently added.

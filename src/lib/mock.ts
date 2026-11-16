@@ -475,6 +475,25 @@ export const mockApi: Api = {
 		await wait(400);
 	},
 
+	openEpicSignIn: async () => {
+		console.info('[mock] would open the Epic sign-in page in the browser');
+	},
+	importEpicPlaytime: async (pasted) => {
+		await wait(1400);
+		if (!/[a-z0-9]{16,}/i.test(pasted)) {
+			throw 'That doesn\'t contain a sign-in code. After signing in, Epic shows a line like "authorizationCode": "…"; copy that page\'s text and paste it here.';
+		}
+		const epic = games.filter((g) => g.source === 'epic');
+		const result = epic.map((g, i) => {
+			const epicSecs = g.playtimeSecs + (i % 2 === 0 ? 7200 * (i + 1) : 0);
+			const addedSecs = epicSecs - g.playtimeSecs;
+			g.playtimeSecs = epicSecs;
+			fireUpdated(g);
+			return { id: g.id, name: g.name, epicSecs, addedSecs };
+		});
+		return { onAccount: result.length + 9, games: result };
+	},
+
 	openGameFolder: async (id) => {
 		const g = find(id);
 		if (!g.installDir) throw `Gleam doesn’t know where ${g.name} is installed`;

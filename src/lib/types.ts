@@ -70,6 +70,21 @@ export interface LaunchStatus {
 /** How a stop request ended. */
 export type StopOutcome = 'notrunning' | 'closed' | 'forced';
 
+/** What an Epic playtime import changed. */
+export interface EpicImport {
+	/** Games Epic has playtime for on the account, installed or not. */
+	onAccount: number;
+	/** Library games that were matched. */
+	games: Array<{
+		id: string;
+		name: string;
+		/** Total playtime Epic has on record, in seconds. */
+		epicSecs: number;
+		/** How much of that was new to Gleam (0 when Gleam already had more). */
+		addedSecs: number;
+	}>;
+}
+
 export interface UpdateInfo {
 	currentVersion: string;
 	version: string;

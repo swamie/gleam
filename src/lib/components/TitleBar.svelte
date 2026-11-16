@@ -11,6 +11,7 @@
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
 	import Settings from '@lucide/svelte/icons/settings';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Clock from '@lucide/svelte/icons/clock';
 	import { inApp } from '$lib/api';
 	import { library } from '$lib/state/library.svelte';
 	import { ui } from '$lib/state/ui.svelte';
@@ -36,6 +37,7 @@
 				{ label: 'Import from launchers', icon: Download, onSelect: () => ui.openDialog({ kind: 'add', tab: 'import' }) },
 				{ label: 'Add a game manually', icon: FilePlus, onSelect: () => ui.openDialog({ kind: 'add', tab: 'manual' }) },
 				{ label: 'Scan folders', icon: FolderSearch, onSelect: () => ui.openDialog({ kind: 'add', tab: 'scan' }) },
+				{ label: 'Import Epic playtime', icon: Clock, onSelect: () => ui.openDialog({ kind: 'epicPlaytime' }) },
 				{ kind: 'separator' },
 				{ label: 'Settings', icon: Settings, onSelect: () => ui.openDialog({ kind: 'settings' }) },
 				{ label: 'Check for updates', icon: RefreshCw, onSelect: () => ui.openDialog({ kind: 'update' }) }

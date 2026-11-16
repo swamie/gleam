@@ -294,6 +294,55 @@ pub async fn refresh_library(app: AppHandle) -> CmdResult<()> {
     .await
 }
 
+/// What an Epic playtime import changed.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicImport {
+    /// Games Epic has playtime for on the account, installed or not.
+    pub on_account: usize,
+    /// Library games that were matched, with what each gained.
+    pub games: Vec<EpicImportedGame>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicImportedGame {
+    pub id: String,
+    pub name: String,
+    /// Total playtime Epic has on record.
+    pub epic_secs: u64,
+    /// How much of that was new to Gleam (0 when Gleam already had more).
+    pub added_secs: u64,
+}
+
+/// Opens Epic's sign-in page in the user's own browser.
+#[tauri::command]
+pub async fn open_epic_sign_in() -> CmdResult<()> {
+    blocking(|| launch::run(&LaunchSpec::Url { url: gleam_runtime::epic_playtime::sign_in_url() }).map_err(err)).await
+}
+
+/// One-time import of the playtime Epic has on record. `pasted` is the
+/// single-use code Epic showed after the user signed in on Epic's website.
+/// The session is ended straight after and nothing about it is stored.
+#[tauri::command]
+pub async fn import_epic_playtime(app: AppHandle, pasted: String) -> CmdResult<EpicImport> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let playtime = gleam_runtime::epic_playtime::fetch(&pasted).map_err(err)?;
+        let mut games = Vec::new();
+        for entry in &playtime {
+            let raised = state.db.raise_playtime(Source::Epic, &entry.app_name, entry.secs).map_err(err)?;
+            if let Some((id, name, added_secs)) = raised {
+                state::emit_game(&app, &id);
+                games.push(EpicImportedGame { id, name, epic_secs: entry.secs, added_secs });
+            }
+        }
+        games.sort_by_key(|g| g.name.to_lowercase());
+        Ok(EpicImport { on_account: playtime.len(), games })
+    })
+    .await
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {

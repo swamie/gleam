@@ -80,6 +80,8 @@ pub fn run() {
             commands::set_game_account,
             commands::stop_game,
             commands::refresh_library,
+            commands::open_epic_sign_in,
+            commands::import_epic_playtime,
             commands::open_game_folder,
             commands::uninstall_game,
             commands::set_custom_art,

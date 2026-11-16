@@ -11,6 +11,7 @@ import { mockApi } from './mock';
 import type {
 	Candidate,
 	DetectedGame,
+	EpicImport,
 	Game,
 	ImportResult,
 	LauncherAccount,
@@ -55,6 +56,14 @@ export interface Api {
 	stopGame(id: string): Promise<StopOutcome>;
 	/** Re-reads the launchers' records (pending updates, accounts) now. */
 	refreshLibrary(): Promise<void>;
+	/** Opens Epic's sign-in page in the user's own browser. */
+	openEpicSignIn(): Promise<void>;
+	/**
+	 * One-time import of the playtime Epic has on record. `pasted` is the
+	 * single-use code (or the whole text) Epic showed after signing in.
+	 * Nothing about the sign-in is stored.
+	 */
+	importEpicPlaytime(pasted: string): Promise<EpicImport>;
 	/** Opens the game's install folder in Explorer. */
 	openGameFolder(id: string): Promise<void>;
 	/** Runs the game's own uninstaller. Rejects if none is known. */
@@ -105,6 +114,8 @@ const tauriApi: Api = {
 	setGameAccount: (id, accountId) => invoke('set_game_account', { id, accountId }),
 	stopGame: (id) => invoke('stop_game', { id }),
 	refreshLibrary: () => invoke('refresh_library'),
+	openEpicSignIn: () => invoke('open_epic_sign_in'),
+	importEpicPlaytime: (pasted) => invoke('import_epic_playtime', { pasted }),
 	openGameFolder: (id) => invoke('open_game_folder', { id }),
 	uninstallGame: (id) => invoke('uninstall_game', { id }),
 	setCustomArt: (id, imagePath) => invoke('set_custom_art', { id, imagePath }),

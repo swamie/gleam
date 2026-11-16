@@ -335,6 +335,27 @@ impl Db {
         Ok(())
     }
 
+    /// Raises a game's playtime to `secs` if that is more than is recorded
+    /// (never lowers it: Gleam's own tracking and a launcher's total overlap,
+    /// so the larger figure is the better one). Returns the game's id, name
+    /// and the seconds gained, or `None` if the game is not in the library.
+    pub fn raise_playtime(&self, source: Source, source_id: &str, secs: u64) -> DbResult<Option<(String, String, u64)>> {
+        let conn = self.lock();
+        let found: Option<(String, String, i64)> = conn
+            .query_row(
+                "SELECT id, name, playtime_secs FROM games WHERE source = ?1 AND source_id = ?2",
+                params![source.as_str(), source_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((id, name, before)) = found else { return Ok(None) };
+        let before = before.max(0) as u64;
+        if secs > before {
+            conn.execute("UPDATE games SET playtime_secs = ?2 WHERE id = ?1", params![id, secs as i64])?;
+        }
+        Ok(Some((id, name, secs.saturating_sub(before))))
+    }
+
     /// The sources that have at least one game in the library.
     pub fn sources_in_use(&self) -> DbResult<Vec<Source>> {
         let conn = self.lock();
@@ -464,6 +485,22 @@ mod tests {
         let (g, _) = db.upsert_detected(&d, 4).unwrap();
         assert_eq!(g.account_id.as_deref(), Some("B"));
         assert_eq!(db.sources_in_use().unwrap(), vec![Source::Steam]);
+    }
+
+    #[test]
+    fn imported_playtime_only_ever_raises() {
+        let db = Db::in_memory();
+        let (g, _) = db.upsert_detected(&detected("Dead Cells", Some(1000)), 1).unwrap();
+        // More than recorded: raised, and the gain is reported.
+        let (id, name, gained) = db.raise_playtime(Source::Steam, "588650", 4000).unwrap().unwrap();
+        assert_eq!((id.as_str(), name.as_str(), gained), (g.id.as_str(), "Dead Cells", 3000));
+        assert_eq!(db.get(&g.id).unwrap().unwrap().playtime_secs, 4000);
+        // Less than recorded: left alone.
+        let (_, _, gained) = db.raise_playtime(Source::Steam, "588650", 10).unwrap().unwrap();
+        assert_eq!(gained, 0);
+        assert_eq!(db.get(&g.id).unwrap().unwrap().playtime_secs, 4000);
+        // Not in the library.
+        assert!(db.raise_playtime(Source::Epic, "Nope", 5).unwrap().is_none());
     }
 
     #[test]

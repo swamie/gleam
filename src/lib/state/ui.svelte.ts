@@ -46,7 +46,8 @@ export type DialogState =
 	| { kind: 'stop'; game: Game }
 	| { kind: 'account'; game: Game; outcome: Extract<LaunchOutcome, { kind: 'accountMismatch' }> }
 	| { kind: 'pickAccount'; game: Game }
-	| { kind: 'update' };
+	| { kind: 'update' }
+	| { kind: 'epicPlaytime' };
 
 class UiStore {
 	toasts = $state<Toast[]>([]);

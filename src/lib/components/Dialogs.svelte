@@ -10,6 +10,7 @@
 	import AccountMismatchDialog from './AccountMismatchDialog.svelte';
 	import AccountPickerDialog from './AccountPickerDialog.svelte';
 	import UpdateDialog from './UpdateDialog.svelte';
+	import EpicPlaytimeDialog from './EpicPlaytimeDialog.svelte';
 	import { library } from '$lib/state/library.svelte';
 
 	const d = $derived(ui.dialog);
@@ -50,6 +51,8 @@
 	</ConfirmDialog>
 {:else if d?.kind === 'update'}
 	<UpdateDialog onclose={close} />
+{:else if d?.kind === 'epicPlaytime'}
+	<EpicPlaytimeDialog onclose={close} />
 {:else if d?.kind === 'account'}
 	{#key d.game.id}
 		<AccountMismatchDialog game={d.game} outcome={d.outcome} onclose={close} />
