@@ -27,6 +27,7 @@ Gleam is a lightweight universal game launcher for Windows, written primarily in
 - **Right-click menu** – play, open the game's files, change or reset splash art, change the executable, rename, uninstall (runs the game's own uninstaller), remove from Gleam.
 - **Search and filter** – search (Ctrl+K), filter by launcher or by "needs update", sort by name, last played, most played or recently added.
 - **Artwork** – uses the art launchers already have on disk, then official public sources (Steam's artwork servers, the links in Epic's own catalogue, Riot's theme files, the Microsoft Store catalogue; all can be turned off), icons from the game's executable, or any splash and cover you choose. A game with no art gets a generated cover.
+- **Game logos** – a game's page shows its logo over the splash art. Steam games use the logo Steam keeps on disk, in the position and size Steam records for it; you can set your own logo and move or resize it.
 - **Feedback buttons** – report a bug, rate Gleam and polls sit in the top bar. Sending is not switched on yet: nothing is transmitted, and the text can be copied instead.
 
 ## Install

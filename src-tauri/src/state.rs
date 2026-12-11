@@ -153,7 +153,11 @@ impl AppState {
             if inserted {
                 added += 1;
             }
-            if game.cover_art.is_none() || game.icon.is_none() || (game.hero_art.is_none() && !game.has_custom_art) {
+            if game.cover_art.is_none()
+                || game.icon.is_none()
+                || (game.hero_art.is_none() && !game.has_custom_art)
+                || self.wants_logo(&game, &d.art)
+            {
                 art_jobs.push((game.clone(), d.art));
             }
             stored.push(game);
@@ -183,7 +187,8 @@ impl AppState {
                     // Still no splash or cover: look once more per run, now
                     // that the scan has fresh hints (and newer Gleam versions
                     // know more sources).
-                    if (after.cover_art.is_none() || after.hero_art.is_none()) && lock(&self.art_tried).insert(after.id.clone()) {
+                    let incomplete = after.cover_art.is_none() || after.hero_art.is_none() || self.wants_logo(&after, &d.art);
+                    if incomplete && lock(&self.art_tried).insert(after.id.clone()) {
                         art_jobs.push((after, d.art));
                     }
                 }
@@ -194,6 +199,12 @@ impl AppState {
             self.sync_monitor();
             let _ = app.emit(EVENT_GAMES_CHANGED, ());
         }
+    }
+
+    /// A game without a logo is worth an art lookup when its launcher has a
+    /// logo file on disk, or when the online sources were never asked.
+    fn wants_logo(&self, game: &Game, hints: &ArtHints) -> bool {
+        game.logo_art.is_none() && (hints.logo.is_some() || self.db.logo_lookup_due(&game.id).unwrap_or(false))
     }
 
     /// Starts `game` on a background thread and sees the launch through
@@ -364,10 +375,16 @@ pub fn resolve_art_in_background(app: AppHandle, jobs: Vec<(Game, ArtHints)>) {
             let found = art::resolve(&request, &state.art_dir, online);
             let as_str = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
             let (hero, cover, icon) = (as_str(&found.hero), as_str(&found.cover), as_str(&found.icon));
-            if hero.is_none() && cover.is_none() && icon.is_none() {
+            let logo = as_str(&found.logo);
+            if online {
+                let _ = state.db.mark_logo_checked(&game.id);
+            }
+            if hero.is_none() && cover.is_none() && icon.is_none() && logo.is_none() {
                 continue;
             }
-            if state.db.set_auto_art(&game.id, hero.as_deref(), cover.as_deref(), icon.as_deref()).is_ok() {
+            let stored = state.db.set_auto_art(&game.id, hero.as_deref(), cover.as_deref(), icon.as_deref()).is_ok();
+            let stored_logo = logo.is_some_and(|path| state.db.set_auto_logo(&game.id, &path).is_ok());
+            if stored || stored_logo {
                 emit_game(&app, &game.id);
             }
         }

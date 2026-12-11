@@ -6,6 +6,7 @@
 //! paths) from *parsing* (functions taking a path or a string), so the
 //! parsers are unit-tested against fixtures and temp dirs.
 
+mod appinfo;
 mod battlenet;
 mod epic;
 mod gog;

@@ -1,7 +1,7 @@
 //! SQLite persistence for the library. One connection behind a mutex is
 //! plenty: writes are small and rare (imports, playtime ticks).
 
-use gleam_core::{DetectedGame, Game, LaunchSpec, Source, UpdateState};
+use gleam_core::{DetectedGame, Game, LaunchSpec, LogoLayout, Source, UpdateState};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::Path;
 use std::sync::Mutex;
@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS games (
     account_id    TEXT,
     account_locked INTEGER NOT NULL DEFAULT 0,
     custom_cover  TEXT,
+    logo_art      TEXT,
+    custom_logo   TEXT,
+    logo_layout   TEXT,
+    custom_logo_layout TEXT,
+    logo_checked  INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, source_id)
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -45,11 +50,17 @@ const ADDED_COLUMNS: &[(&str, &str)] = &[
     ("account_id", "TEXT"),
     ("account_locked", "INTEGER NOT NULL DEFAULT 0"),
     ("custom_cover", "TEXT"),
+    ("logo_art", "TEXT"),
+    ("custom_logo", "TEXT"),
+    ("logo_layout", "TEXT"),
+    ("custom_logo_layout", "TEXT"),
+    ("logo_checked", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 const COLS: &str = "id, name, source, source_id, install_dir, exe_path, launch, uninstall, \
                     hero_art, cover_art, icon, custom_art, playtime_secs, last_played, added_at, \
-                    update_state, account_id, custom_cover";
+                    update_state, account_id, custom_cover, \
+                    logo_art, custom_logo, logo_layout, custom_logo_layout";
 
 pub struct Db {
     conn: Mutex<Connection>,
@@ -71,6 +82,12 @@ fn row_to_game(row: &Row) -> DbResult<Game> {
     let custom: Option<String> = row.get(11)?;
     let cover: Option<String> = row.get(9)?;
     let custom_cover: Option<String> = row.get(17)?;
+    let logo: Option<String> = row.get(18)?;
+    let custom_logo: Option<String> = row.get(19)?;
+    let layout = |col: usize| -> DbResult<Option<LogoLayout>> {
+        Ok(row.get::<_, Option<String>>(col)?.and_then(|json| serde_json::from_str(&json).ok()))
+    };
+    let (found_layout, custom_layout) = (layout(20)?, layout(21)?);
     Ok(Game {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -84,6 +101,10 @@ fn row_to_game(row: &Row) -> DbResult<Game> {
         hero_art: custom.or(hero),
         has_custom_cover: custom_cover.is_some(),
         cover_art: custom_cover.or(cover),
+        has_custom_logo: custom_logo.is_some(),
+        logo_art: custom_logo.or(logo),
+        has_custom_logo_layout: custom_layout.is_some(),
+        logo_layout: custom_layout.or(found_layout).unwrap_or_default(),
         icon: row.get(10)?,
         playtime_secs: row.get::<_, i64>(12)?.max(0) as u64,
         last_played: row.get(13)?,
@@ -184,6 +205,7 @@ impl Db {
         let install_dir = path_str(&d.install_dir);
         let exe_path = d.exe_path.as_deref().map(path_str);
         let playtime = d.imported_playtime_secs.unwrap_or(0) as i64;
+        let logo_layout = d.art.logo_layout.as_ref().and_then(|l| serde_json::to_string(l).ok());
 
         let existing: Option<String> = conn
             .query_row(
@@ -209,7 +231,8 @@ impl Db {
                                             ELSE last_played
                                         END,
                         update_state  = ?9,
-                        account_id    = CASE WHEN account_locked = 1 THEN account_id ELSE COALESCE(?10, account_id) END
+                        account_id    = CASE WHEN account_locked = 1 THEN account_id ELSE COALESCE(?10, account_id) END,
+                        logo_layout   = COALESCE(?11, logo_layout)
                      WHERE id = ?1",
                     params![
                         id,
@@ -221,7 +244,8 @@ impl Db {
                         playtime,
                         d.imported_last_played,
                         d.update_state.as_str(),
-                        d.account_id
+                        d.account_id,
+                        logo_layout
                     ],
                 )?;
                 (id, false)
@@ -231,8 +255,8 @@ impl Db {
                 conn.execute(
                     "INSERT INTO games
                         (id, name, source, source_id, install_dir, exe_path, launch, uninstall,
-                         playtime_secs, last_played, added_at, update_state, account_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                         playtime_secs, last_played, added_at, update_state, account_id, logo_layout)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                     params![
                         id,
                         d.name,
@@ -246,7 +270,8 @@ impl Db {
                         d.imported_last_played,
                         now,
                         d.update_state.as_str(),
-                        d.account_id
+                        d.account_id,
+                        logo_layout
                     ],
                 )?;
                 (id, true)
@@ -287,11 +312,53 @@ impl Db {
         Ok(())
     }
 
-    /// Forgets the automatically found splash and cover (not the icon, and
-    /// not anything the user chose), ahead of looking for them again.
-    pub fn clear_found_art(&self, id: &str) -> DbResult<()> {
+    /// Stores the logo Gleam found for a game.
+    pub fn set_auto_logo(&self, id: &str, path: &str) -> DbResult<()> {
+        self.lock().execute("UPDATE games SET logo_art = ?2 WHERE id = ?1", params![id, path])?;
+        Ok(())
+    }
+
+    pub fn set_custom_logo(&self, id: &str, path: Option<&str>) -> DbResult<()> {
         self.lock()
-            .execute("UPDATE games SET hero_art = NULL, cover_art = NULL WHERE id = ?1", params![id])?;
+            .execute("UPDATE games SET custom_logo = ?2 WHERE id = ?1", params![id, path])?;
+        Ok(())
+    }
+
+    /// The user's own logo position; `None` goes back to the launcher's.
+    pub fn set_custom_logo_layout(&self, id: &str, layout: Option<&LogoLayout>) -> DbResult<()> {
+        let json = layout.and_then(|l| serde_json::to_string(l).ok());
+        self.lock()
+            .execute("UPDATE games SET custom_logo_layout = ?2 WHERE id = ?1", params![id, json])?;
+        Ok(())
+    }
+
+    /// True while Gleam has neither a logo for the game nor a record of
+    /// having looked online for one.
+    pub fn logo_lookup_due(&self, id: &str) -> DbResult<bool> {
+        let due: Option<i64> = self
+            .lock()
+            .query_row(
+                "SELECT 1 FROM games WHERE id = ?1 AND logo_art IS NULL AND custom_logo IS NULL AND logo_checked = 0",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(due.is_some())
+    }
+
+    /// Records that the online sources were asked for this game's logo.
+    pub fn mark_logo_checked(&self, id: &str) -> DbResult<()> {
+        self.lock().execute("UPDATE games SET logo_checked = 1 WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Forgets the automatically found splash, cover and logo (not the icon,
+    /// and not anything the user chose), ahead of looking for them again.
+    pub fn clear_found_art(&self, id: &str) -> DbResult<()> {
+        self.lock().execute(
+            "UPDATE games SET hero_art = NULL, cover_art = NULL, logo_art = NULL, logo_checked = 0 WHERE id = ?1",
+            params![id],
+        )?;
         Ok(())
     }
 
@@ -425,6 +492,46 @@ mod tests {
             update_state: Default::default(),
             account_id: None,
         }
+    }
+
+    #[test]
+    fn logo_and_its_position_keep_the_users_choice_over_the_launchers() {
+        use gleam_core::LogoPosition;
+        let db = Db::in_memory();
+        let mut d = detected("Dead Cells", None);
+        let (g, _) = db.upsert_detected(&d, 1).unwrap();
+        assert_eq!((g.logo_art.as_deref(), g.has_custom_logo), (None, false));
+        assert_eq!((g.logo_layout, g.has_custom_logo_layout), (LogoLayout::default(), false));
+        assert!(db.logo_lookup_due(&g.id).unwrap());
+
+        // The launcher's position arrives with a later scan.
+        let steam = LogoLayout { position: LogoPosition::CenterCenter, width_pct: 40, height_pct: 60 };
+        d.art.logo_layout = Some(steam);
+        assert_eq!(db.upsert_detected(&d, 2).unwrap().0.logo_layout, steam);
+        // A scan that has no position does not erase it.
+        d.art.logo_layout = None;
+        assert_eq!(db.upsert_detected(&d, 3).unwrap().0.logo_layout, steam);
+
+        db.set_auto_logo(&g.id, "logo.png").unwrap();
+        assert!(!db.logo_lookup_due(&g.id).unwrap());
+        db.set_custom_logo(&g.id, Some("mine.png")).unwrap();
+        let mine = LogoLayout { position: LogoPosition::UpperCenter, width_pct: 30, height_pct: 30 };
+        db.set_custom_logo_layout(&g.id, Some(&mine)).unwrap();
+        let g2 = db.get(&g.id).unwrap().unwrap();
+        assert_eq!((g2.logo_art.as_deref(), g2.has_custom_logo), (Some("mine.png"), true));
+        assert_eq!((g2.logo_layout, g2.has_custom_logo_layout), (mine, true));
+
+        // Looking for artwork again forgets the found logo only.
+        db.mark_logo_checked(&g.id).unwrap();
+        db.clear_found_art(&g.id).unwrap();
+        assert_eq!(db.get(&g.id).unwrap().unwrap().logo_art.as_deref(), Some("mine.png"));
+        db.set_custom_logo(&g.id, None).unwrap();
+        db.set_custom_logo_layout(&g.id, None).unwrap();
+        let g3 = db.get(&g.id).unwrap().unwrap();
+        assert_eq!((g3.logo_art, g3.logo_layout, g3.has_custom_logo_layout), (None, steam, false));
+        assert!(db.logo_lookup_due(&g.id).unwrap());
+        db.mark_logo_checked(&g.id).unwrap();
+        assert!(!db.logo_lookup_due(&g.id).unwrap());
     }
 
     #[test]

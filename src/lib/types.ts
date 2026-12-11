@@ -107,11 +107,30 @@ export type LaunchSpec =
 	| { kind: 'url'; url: string }
 	| { kind: 'exe'; path: string; args: string[]; cwd: string | null };
 
+/** Where a game's logo is pinned over its splash art (the five places Steam uses). */
+export type LogoPosition = 'bottomLeft' | 'upperLeft' | 'centerCenter' | 'upperCenter' | 'bottomCenter';
+
+/**
+ * The logo sits in a box of widthPct by heightPct percent of the splash
+ * region, pinned at `position`, and is fitted inside that box.
+ */
+export interface LogoLayout {
+	position: LogoPosition;
+	/** 1 to 100. */
+	widthPct: number;
+	/** 1 to 100. */
+	heightPct: number;
+}
+
+export const DEFAULT_LOGO_LAYOUT: LogoLayout = { position: 'bottomLeft', widthPct: 50, heightPct: 50 };
+
 export interface ArtHints {
 	hero: string | null;
 	cover: string | null;
 	icon: string | null;
 	steamAppId: number | null;
+	logo?: string | null;
+	logoLayout?: LogoLayout | null;
 }
 
 /** A game found by a scan that is not (necessarily) in the library yet. */
@@ -150,6 +169,13 @@ export interface Game {
 	hasCustomArt: boolean;
 	/** True when `coverArt` is an image the user picked rather than one Gleam found. */
 	hasCustomCover: boolean;
+	/** Absolute file path of the logo drawn over the splash art (custom logo already applied), or null. */
+	logoArt: string | null;
+	hasCustomLogo: boolean;
+	/** Where the logo sits: the user's choice, else the launcher's, else the default. */
+	logoLayout: LogoLayout;
+	/** True when `logoLayout` was set by the user. */
+	hasCustomLogoLayout: boolean;
 	playtimeSecs: number;
 	/** Unix timestamp in seconds, or null if never played. */
 	lastPlayed: number | null;

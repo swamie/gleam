@@ -9,6 +9,7 @@
 	import { SOURCE_NAMES } from '$lib/types';
 	import { accounts, accountLabel } from '$lib/state/accounts.svelte';
 	import { ui, type PageTab } from '$lib/state/ui.svelte';
+	import { artMenu } from '$lib/actions';
 	import Splash from './Splash.svelte';
 	import PlayBar from './PlayBar.svelte';
 	import GameDetails from './GameDetails.svelte';
@@ -39,6 +40,18 @@
 		e.preventDefault();
 		ui.pageTab = TABS[next].id;
 		document.getElementById(`${uid}-tab-${TABS[next].id}`)?.focus();
+	}
+
+	/** Right-click on the splash art: change the art or the logo, as in Steam. */
+	function onArtMenu(e: MouseEvent) {
+		e.preventDefault();
+		ui.openMenu({
+			x: e.clientX,
+			y: e.clientY,
+			label: `Artwork for ${game.name}`,
+			items: artMenu(game),
+			opener: e.currentTarget as HTMLElement
+		});
 	}
 
 	/** At most one notice: wrong account, then update, then Riot. */
@@ -95,7 +108,7 @@
 
 	<div class="panel" class:play={tab === 'play'} role="tabpanel" id="{uid}-panel" aria-labelledby="{uid}-tab-{tab}">
 		{#if tab === 'play'}
-			<div class="art">
+			<div class="art" role="presentation" oncontextmenu={onArtMenu}>
 				<Splash {game} />
 				{#if notice}
 					<aside class="note" aria-label="Notice">

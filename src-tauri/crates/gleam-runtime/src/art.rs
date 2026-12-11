@@ -29,6 +29,8 @@ pub struct ResolvedArt {
     pub hero: Option<PathBuf>,
     pub cover: Option<PathBuf>,
     pub icon: Option<PathBuf>,
+    /// The game's title as a transparent image.
+    pub logo: Option<PathBuf>,
 }
 
 /// Steam's public CDN, newest host first.
@@ -47,6 +49,9 @@ const CUSTOM_PREFIX: &str = "custom-";
 /// A user-chosen cover lives beside the splash under its own prefix, so
 /// replacing one never deletes the other.
 const CUSTOM_COVER_PREFIX: &str = "cover-custom-";
+const CUSTOM_LOGO_PREFIX: &str = "logo-custom-";
+/// Empty file left beside a splash that was downloaded from Steam.
+const HERO_FROM_STEAM: &str = "hero.from-steam";
 
 /// Finds the best artwork for a game and stores copies under
 /// `art_dir/<key>/`. Only goes online when `allow_online` is true.
@@ -67,7 +72,11 @@ pub fn resolve(req: &ArtRequest, art_dir: &Path, allow_online: bool) -> Resolved
             .or_else(|| from_hint(req.hints.hero.as_deref(), &dir, "hero"))
             .or_else(|| from_url(req.hints.hero_url.as_deref(), &dir, "hero", allow_online))
             .or_else(|| from_url(official.links().hero.as_deref(), &dir, "hero", allow_online))
-            .or_else(|| steam.download(&dir, "hero", &["library_hero.jpg", "header.jpg"]))
+            .or_else(|| {
+                let path = steam.download(&dir, "hero", &["library_hero.jpg", "header.jpg"])?;
+                let _ = fs::write(dir.join(HERO_FROM_STEAM), b"");
+                Some(path)
+            })
     });
     let cover = guard(|| {
         cached(&dir, "cover")
@@ -78,7 +87,42 @@ pub fn resolve(req: &ArtRequest, art_dir: &Path, allow_online: bool) -> Resolved
             .or_else(|| steam.download(&dir, "cover", &["library_600x900_2x.jpg", "library_600x900.jpg"]))
     });
     let icon = guard(|| resolve_icon(req, &dir));
-    ResolvedArt { hero, cover, icon }
+    let logo = guard(|| {
+        cached(&dir, "logo").or_else(|| from_hint(req.hints.logo.as_deref(), &dir, "logo")).or_else(|| {
+            if steam_logo_fits(req, &dir) {
+                steam.download(&dir, "logo", &["logo.png"])
+            } else {
+                None
+            }
+        })
+    });
+    ResolvedArt { hero, cover, icon, logo }
+}
+
+/// Steam's logos are made to sit on Steam's own text-free splash art. Splash
+/// art from other publishers usually has the title painted in, so a Steam
+/// logo is only fetched when the splash is Steam's as well.
+fn steam_logo_fits(req: &ArtRequest, dir: &Path) -> bool {
+    if req.source == Source::Steam || dir.join(HERO_FROM_STEAM).is_file() {
+        return true;
+    }
+    // Sources with no splash art of their own: a cached splash can only have
+    // come from Steam (libraries made before the marker file existed).
+    matches!(req.source, Source::BattleNet | Source::Ubisoft | Source::Gog | Source::Rockstar | Source::Standalone)
+        && req.hints.hero.is_none()
+        && req.hints.hero_url.is_none()
+        && cached(dir, "hero").is_some()
+}
+
+/// Copies a user-chosen logo into `art_dir/<key>/`; see [`import_custom`].
+pub fn import_custom_logo(src: &Path, art_dir: &Path, key: &str) -> Result<PathBuf, RuntimeError> {
+    import_with_prefix(src, art_dir, key, CUSTOM_LOGO_PREFIX)
+}
+
+/// Deletes Gleam's copy of the custom logo for `key`, if any.
+pub fn clear_custom_logo(art_dir: &Path, key: &str) -> Result<(), RuntimeError> {
+    let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
+    remove_custom_files(&absolute(art_dir).join(key), CUSTOM_LOGO_PREFIX, None)
 }
 
 /// Copies a user-chosen image into `art_dir/<key>/` under a fresh file
@@ -98,15 +142,19 @@ pub fn clear_custom_cover(art_dir: &Path, key: &str) -> Result<(), RuntimeError>
     remove_custom_files(&absolute(art_dir).join(key), CUSTOM_COVER_PREFIX, None)
 }
 
-/// Forgets the automatically found splash and cover for `key` (never the
-/// user's own images or the icon), so the next [`resolve`] looks again.
+/// Forgets the automatically found splash, cover and logo for `key` (never
+/// the user's own images or the icon), so the next [`resolve`] looks again.
 pub fn forget_found(art_dir: &Path, key: &str) -> Result<(), RuntimeError> {
     let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
     let dir = absolute(art_dir).join(key);
-    for slot in ["hero", "cover"] {
+    for slot in ["hero", "cover", "logo"] {
         while let Some(path) = cached(&dir, slot) {
             fs::remove_file(path)?;
         }
+    }
+    match fs::remove_file(dir.join(HERO_FROM_STEAM)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
     }
     Ok(())
 }
@@ -561,6 +609,60 @@ mod tests {
     }
 
     #[test]
+    fn logo_hint_is_copied_and_custom_logo_is_separate() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("logo.png");
+        fs::write(&src, tiny_png()).unwrap();
+        let art = root.path().join("art");
+
+        let mut req = request("g-logo");
+        req.hints.logo = Some(src.clone());
+        let found = resolve(&req, &art, false).logo.unwrap();
+        assert_eq!(found, art.join("g-logo").join("logo.png"));
+        assert_eq!(fs::read(&src).unwrap(), tiny_png(), "original untouched");
+
+        let mine = import_custom_logo(&src, &art, "g-logo").unwrap();
+        assert!(mine.file_name().unwrap().to_string_lossy().starts_with("logo-custom-"));
+        // The other custom images are not touched by the logo's own reset.
+        let splash = import_custom(&src, &art, "g-logo").unwrap();
+        clear_custom_logo(&art, "g-logo").unwrap();
+        assert!(!mine.exists() && splash.exists() && found.exists());
+
+        // Looking again forgets the found logo, never the user's images.
+        fs::write(art.join("g-logo").join(HERO_FROM_STEAM), b"").unwrap();
+        forget_found(&art, "g-logo").unwrap();
+        assert!(!found.exists() && splash.exists());
+        assert!(!art.join("g-logo").join(HERO_FROM_STEAM).exists());
+    }
+
+    #[test]
+    fn steam_logos_only_go_on_steam_splash_art() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("g");
+        fs::create_dir_all(&dir).unwrap();
+        let with = |source: Source| ArtRequest { source, ..request("g") };
+
+        assert!(steam_logo_fits(&with(Source::Steam), &dir));
+        // No splash at all yet: nothing to put a logo on.
+        assert!(!steam_logo_fits(&with(Source::BattleNet), &dir));
+        assert!(!steam_logo_fits(&with(Source::Epic), &dir));
+
+        fs::write(dir.join("hero.jpg"), tiny_jpeg()).unwrap();
+        assert!(steam_logo_fits(&with(Source::BattleNet), &dir));
+        assert!(steam_logo_fits(&with(Source::Standalone), &dir));
+        // Epic, Riot and Xbox have splash art of their own, title included.
+        assert!(!steam_logo_fits(&with(Source::Epic), &dir));
+        assert!(!steam_logo_fits(&with(Source::Riot), &dir));
+        let mut own_splash = with(Source::Ubisoft);
+        own_splash.hints.hero = Some(dir.join("hero.jpg"));
+        assert!(!steam_logo_fits(&own_splash, &dir));
+
+        // ...unless that splash is known to have come from Steam.
+        fs::write(dir.join(HERO_FROM_STEAM), b"").unwrap();
+        assert!(steam_logo_fits(&with(Source::Epic), &dir));
+    }
+
+    #[test]
     fn bogus_hints_are_ignored() {
         let root = tempfile::tempdir().unwrap();
         let fake = root.path().join("hero.jpg");
@@ -682,6 +784,6 @@ mod tests {
         let mut req = request("offline");
         req.hints.steam_app_id = Some(588650);
         let got = resolve(&req, root.path(), false);
-        assert!(got.hero.is_none() && got.cover.is_none());
+        assert!(got.hero.is_none() && got.cover.is_none() && got.logo.is_none());
     }
 }

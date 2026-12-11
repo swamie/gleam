@@ -22,7 +22,8 @@ import type {
 	SourceStatus,
 	StopOutcome,
 	UpdateInfo,
-	UpdateProgress
+	UpdateProgress,
+	LogoLayout
 } from './types';
 
 export interface Api {
@@ -90,6 +91,12 @@ export interface Api {
 	setCustomCover(id: string, imagePath: string): Promise<Game>;
 	/** Goes back to the automatic cover. */
 	resetCover(id: string): Promise<Game>;
+	/** Uses a copy of the image at imagePath as the logo drawn over the splash art. */
+	setCustomLogo(id: string, imagePath: string): Promise<Game>;
+	/** Goes back to the logo Gleam found (or none). */
+	resetLogo(id: string): Promise<Game>;
+	/** Sets where the logo sits and how large it may be; null goes back to the launcher's own position. */
+	setLogoLayout(id: string, layout: LogoLayout | null): Promise<Game>;
 	/**
 	 * Looks for the game's artwork again (launcher files first, then official
 	 * online sources if allowed). Resolves at once; anything found arrives
@@ -148,6 +155,9 @@ const tauriApi: Api = {
 	resetArt: (id) => invoke('reset_art', { id }),
 	setCustomCover: (id, imagePath) => invoke('set_custom_cover', { id, imagePath }),
 	resetCover: (id) => invoke('reset_cover', { id }),
+	setCustomLogo: (id, imagePath) => invoke('set_custom_logo', { id, imagePath }),
+	resetLogo: (id) => invoke('reset_logo', { id }),
+	setLogoLayout: (id, layout) => invoke('set_logo_layout', { id, layout }),
 	refetchArt: (id) => invoke('refetch_art', { id }),
 	renameGame: (id, name) => invoke('rename_game', { id, name }),
 	setExecutable: (id, exePath) => invoke('set_executable', { id, exePath }),

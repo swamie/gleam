@@ -42,7 +42,7 @@ fn print_game(g: &DetectedGame, accounts: &[LauncherAccount]) {
     let a = &g.art;
     let show = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into());
     if a.hero.is_some() || a.cover.is_some() || a.icon.is_some() || a.steam_app_id.is_some() {
-        println!("      art:       appid={:?} hero={} cover={} icon={}", a.steam_app_id, show(&a.hero), show(&a.cover), show(&a.icon));
+        println!("      art:       appid={:?} hero={} cover={} icon={} logo={} {:?}", a.steam_app_id, show(&a.hero), show(&a.cover), show(&a.icon), show(&a.logo), a.logo_layout);
     }
     if g.imported_playtime_secs.is_some() || g.imported_last_played.is_some() {
         println!(

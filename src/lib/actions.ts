@@ -5,6 +5,8 @@ import Download from '@lucide/svelte/icons/download';
 import FolderOpen from '@lucide/svelte/icons/folder-open';
 import ImageMinus from '@lucide/svelte/icons/image-minus';
 import ImagePlus from '@lucide/svelte/icons/image-plus';
+import Move from '@lucide/svelte/icons/move';
+import Type from '@lucide/svelte/icons/type';
 import Pencil from '@lucide/svelte/icons/pencil';
 import Play from '@lucide/svelte/icons/play';
 import Square from '@lucide/svelte/icons/square';
@@ -14,7 +16,7 @@ import SquareTerminal from '@lucide/svelte/icons/square-terminal';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import XCircle from '@lucide/svelte/icons/circle-x';
 import { api } from '$lib/api';
-import type { Game } from '$lib/types';
+import type { Game, LogoLayout } from '$lib/types';
 import { SOURCE_NAMES } from '$lib/types';
 import { library } from '$lib/state/library.svelte';
 import { ui, type MenuEntry } from '$lib/state/ui.svelte';
@@ -62,6 +64,35 @@ export async function resetCover(game: Game) {
 	try {
 		library.updateGame(await api.resetCover(game.id));
 		ui.toast(`Cover reset for ${game.name}`);
+	} catch (e) {
+		ui.error(e);
+	}
+}
+
+export async function changeLogo(game: Game) {
+	try {
+		const path = await api.pickImage();
+		if (!path) return;
+		library.updateGame(await api.setCustomLogo(game.id, path));
+		ui.toast(`New logo set for ${game.name}`);
+	} catch (e) {
+		ui.error(e);
+	}
+}
+
+export async function resetLogo(game: Game) {
+	try {
+		library.updateGame(await api.resetLogo(game.id));
+		ui.toast(`Logo reset for ${game.name}`);
+	} catch (e) {
+		ui.error(e);
+	}
+}
+
+/** Moves or resizes the logo; null goes back to where the launcher puts it. */
+export async function setLogoLayout(game: Game, layout: LogoLayout | null) {
+	try {
+		library.updateGame(await api.setLogoLayout(game.id, layout));
 	} catch (e) {
 		ui.error(e);
 	}
@@ -199,6 +230,33 @@ export function gameMenu(game: Game): MenuEntry[] {
 			onSelect: () => ui.openDialog({ kind: 'remove', game })
 		}
 	);
+	return entries;
+}
+
+/** The menu on a game's splash art: what Steam offers on its own banner. */
+export function artMenu(game: Game): MenuEntry[] {
+	const entries: MenuEntry[] = [
+		{ label: 'Change splash art…', icon: ImagePlus, onSelect: () => void changeArt(game) },
+		{ label: 'Change logo…', icon: Type, onSelect: () => void changeLogo(game) }
+	];
+	if (game.logoArt) {
+		entries.push({
+			label: 'Adjust logo position',
+			icon: Move,
+			onSelect: () => {
+				ui.pageTab = 'artwork';
+			}
+		});
+	}
+	if (game.hasCustomArt || game.hasCustomLogo) {
+		entries.push({ kind: 'separator' });
+		if (game.hasCustomArt) {
+			entries.push({ label: 'Reset splash art', icon: ImageMinus, onSelect: () => void resetArt(game) });
+		}
+		if (game.hasCustomLogo) {
+			entries.push({ label: 'Reset logo', icon: ImageMinus, onSelect: () => void resetLogo(game) });
+		}
+	}
 	return entries;
 }
 

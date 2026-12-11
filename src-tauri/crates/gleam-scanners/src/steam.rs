@@ -259,6 +259,7 @@ pub fn find_art(steam_root: &Path, appid: u32) -> ArtHints {
         names.iter().find_map(|n| files.iter().find(|p| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n))).cloned())
     };
     art.hero = named(&["library_hero.jpg", "library_hero.png"]);
+    art.logo = named(&["logo.png"]);
     art.cover = named(&["library_600x900.jpg", "library_capsule.jpg", "library_600x900_2x.jpg", "header.jpg", "library_header.jpg"]);
     art.icon = files
         .iter()
@@ -279,6 +280,7 @@ pub fn find_art(steam_root: &Path, appid: u32) -> ArtHints {
     art.hero = art.hero.or_else(|| flat("library_hero.jpg"));
     art.cover = art.cover.or_else(|| flat("library_600x900.jpg")).or_else(|| flat("header.jpg"));
     art.icon = art.icon.or_else(|| flat("icon.jpg"));
+    art.logo = art.logo.or_else(|| flat("logo.png"));
     art
 }
 
@@ -372,8 +374,28 @@ pub fn scan_root(steam_root: &Path) -> Vec<DetectedGame> {
             });
         }
     }
+    apply_logo_layouts(steam_root, &mut games);
     games.sort_by_key(|g| g.name.to_lowercase());
     games
+}
+
+/// Fills in where Steam itself pins each logo, from `appcache/appinfo.vdf`.
+/// Games Steam has no record for keep the default position.
+fn apply_logo_layouts(steam_root: &Path, games: &mut [DetectedGame]) {
+    let wanted: std::collections::HashSet<u32> =
+        games.iter().filter(|g| g.art.logo.is_some()).filter_map(|g| g.art.steam_app_id).collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let path = steam_root.join("appcache").join("appinfo.vdf");
+    let small_enough = std::fs::metadata(&path).map(|m| m.len() <= crate::appinfo::MAX_FILE_BYTES).unwrap_or(false);
+    let Some(data) = small_enough.then(|| std::fs::read(&path).ok()).flatten() else { return };
+    let layouts = crate::appinfo::logo_layouts(&data, &wanted);
+    for game in games.iter_mut() {
+        if let Some(layout) = game.art.steam_app_id.and_then(|id| layouts.get(&id)) {
+            game.art.logo_layout = Some(*layout);
+        }
+    }
 }
 
 /// "3 library folders on C:, D:, E:"
@@ -546,6 +568,12 @@ mod tests {
         fs::write(cache.join("library_600x900.jpg"), b"x").unwrap();
         fs::write(cache.join("0b809ac6f25e6570fecae5fc47bca0139a7bf70c.jpg"), b"x").unwrap();
         fs::write(cache.join("8750289983343253592f0f221e9a0fc46619c458").join("library_hero.jpg"), b"x").unwrap();
+        fs::write(cache.join("logo.png"), b"x").unwrap();
+        fs::write(
+            steam.join("appcache").join("appinfo.vdf"),
+            crate::appinfo::tests::sample_file(&[(632360, "CenterCenter", "50.7", 50), (2379780, "UpperCenter", "30", 30)]),
+        )
+        .unwrap();
         // Art (old layout).
         fs::write(steam.join("appcache").join("librarycache").join("2379780_library_hero.jpg"), b"x").unwrap();
 
@@ -561,6 +589,13 @@ mod tests {
         assert!(ror.art.icon.as_ref().unwrap().ends_with("0b809ac6f25e6570fecae5fc47bca0139a7bf70c.jpg"));
         assert!(ror.exe_path.as_ref().unwrap().ends_with("Risk of Rain 2.exe"));
         assert!(games[0].art.hero.as_ref().unwrap().ends_with("2379780_library_hero.jpg"));
+        assert!(ror.art.logo.as_ref().unwrap().ends_with("logo.png"));
+        assert_eq!(
+            ror.art.logo_layout,
+            Some(gleam_core::LogoLayout { position: gleam_core::LogoPosition::CenterCenter, width_pct: 51, height_pct: 50 })
+        );
+        // No logo file on disk: Steam's recorded position is not looked up.
+        assert_eq!((games[0].art.logo.as_ref(), games[0].art.logo_layout), (None, None));
         assert_eq!(ror.update_state, UpdateState::Current);
         assert_eq!(ror.account_id.as_deref(), Some("76561198000000001"));
         assert_eq!(games[0].update_state, UpdateState::Unknown, "no StateFlags");

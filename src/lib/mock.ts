@@ -18,10 +18,12 @@ import type {
 	Source,
 	SourceStatus,
 	UpdateProgress,
-	UpdateState
+	UpdateState,
+	LogoLayout
 } from './types';
+import { DEFAULT_LOGO_LAYOUT } from './types';
 import { hashString } from './art';
-import { mockCover, mockHero, mockIcon } from './mockArt';
+import { mockCover, mockHero, mockIcon, mockLogo } from './mockArt';
 
 const DAY = 86_400;
 
@@ -147,7 +149,17 @@ function detectedFromSeed(s: Seed): DetectedGame {
 			hero: s.hero === 'broken' ? '/mock/missing-hero.jpg' : s.hero ? mockHero(h) : null,
 			cover: s.cover === 'broken' ? '/mock/missing-cover.jpg' : s.cover === false ? null : mockCover(h, s.name),
 			icon: s.icon ? mockIcon(h) : null,
-			steamAppId: s.source === 'steam' ? Number(sourceId) : null
+			steamAppId: s.source === 'steam' ? Number(sourceId) : null,
+			// Steam games with splash art come with a logo, placed where Steam puts it.
+			logo: s.source === 'steam' && s.hero && s.hero !== 'broken' ? mockLogo(s.name) : null,
+			logoLayout:
+				s.source === 'steam'
+					? {
+							position: (['bottomLeft', 'bottomLeft', 'centerCenter', 'bottomCenter', 'upperCenter'] as const)[h % 5],
+							widthPct: 50,
+							heightPct: 50 + (h % 3) * 25
+						}
+					: null
 		},
 		importedPlaytimeSecs: Math.round(s.hours * 3600),
 		importedLastPlayed: s.lastDays == null ? null : nowSecs() - s.lastDays * DAY - (h % 7200),
@@ -162,11 +174,15 @@ const MOCK_VERSION = '0.1.1';
 let mockUpdateInstalled = false;
 const originalHero = new Map<string, string | null>();
 const originalCover = new Map<string, string | null>();
+const originalLogo = new Map<string, string | null>();
+const originalLogoLayout = new Map<string, LogoLayout>();
 
 function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
 	const id = `g${nextId++}`;
 	originalHero.set(id, d.art.hero);
 	originalCover.set(id, d.art.cover);
+	originalLogo.set(id, d.art.logo ?? null);
+	originalLogoLayout.set(id, d.art.logoLayout ?? DEFAULT_LOGO_LAYOUT);
 	return {
 		id,
 		name: d.name,
@@ -181,6 +197,10 @@ function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
 		icon: d.art.icon,
 		hasCustomArt: false,
 		hasCustomCover: false,
+		logoArt: d.art.logo ?? null,
+		hasCustomLogo: false,
+		logoLayout: d.art.logoLayout ?? DEFAULT_LOGO_LAYOUT,
+		hasCustomLogoLayout: false,
 		playtimeSecs: d.importedPlaytimeSecs ?? 0,
 		lastPlayed: d.importedLastPlayed,
 		addedAt,
@@ -583,6 +603,33 @@ export const mockApi: Api = {
 		const g = find(id);
 		g.coverArt = originalCover.get(id) ?? null;
 		g.hasCustomCover = false;
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	setCustomLogo: async (id, imagePath) => {
+		await wait(300);
+		const g = find(id);
+		g.logoArt = mockLogo(imagePath.split(/[\\/]/).pop()?.replace(/\.[a-z]+$/i, '') || g.name);
+		g.hasCustomLogo = true;
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	resetLogo: async (id) => {
+		await wait(200);
+		const g = find(id);
+		g.logoArt = originalLogo.get(id) ?? null;
+		g.hasCustomLogo = false;
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	setLogoLayout: async (id, layout) => {
+		await wait(80);
+		const g = find(id);
+		g.logoLayout = layout ? { ...layout } : (originalLogoLayout.get(id) ?? DEFAULT_LOGO_LAYOUT);
+		g.hasCustomLogoLayout = layout !== null;
 		fireUpdated(g);
 		return clone(g);
 	},

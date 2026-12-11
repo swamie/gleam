@@ -19,6 +19,27 @@ function ridge(rand: () => number, baseY: number, amp: number, w: number, h: num
 	return pts.join(' ');
 }
 
+/** A game title as a see-through 640x360 image, like a launcher's logo file. */
+export function mockLogo(name: string): string {
+	const words = name.toUpperCase().split(/\s+/);
+	const lines: string[] = [];
+	for (const word of words) {
+		const last = lines[lines.length - 1];
+		if (last !== undefined && (last + ' ' + word).length <= 14) lines[lines.length - 1] = `${last} ${word}`;
+		else lines.push(word);
+	}
+	const shown = lines.slice(0, 3);
+	const longest = Math.max(...shown.map((l) => l.length));
+	const size = Math.min(96, Math.floor(760 / Math.max(longest, 6)), Math.floor(300 / shown.length));
+	const top = 180 - ((shown.length - 1) * size) / 2;
+	const text = shown
+		.map((l, i) => `<text x="320" y="${(top + i * size).toFixed(0)}" dominant-baseline="central">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`)
+		.join('');
+	return dataUrl(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360"><g font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="${size}" text-anchor="middle" fill="#fff" stroke="#16122b" stroke-width="5" paint-order="stroke" letter-spacing="2">${text}</g></svg>`
+	);
+}
+
 /** A layered dusk landscape, 16:9. */
 export function mockHero(seed: number): string {
 	const rand = seeded(seed);

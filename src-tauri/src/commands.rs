@@ -5,7 +5,7 @@
 //! executable / launcher URL, and run its own uninstaller when asked.
 
 use crate::state::{self, AppState, Settings, EVENT_GAMES_CHANGED};
-use gleam_core::{ArtHints, DetectedGame, Game, LauncherAccount, LaunchSpec, Source, SourceStatus};
+use gleam_core::{ArtHints, DetectedGame, Game, LauncherAccount, LaunchSpec, LogoLayout, Source, SourceStatus};
 use gleam_runtime::procs::StopOutcome;
 use gleam_runtime::{art, launch, procs, steam_switch};
 use serde::Serialize;
@@ -418,6 +418,10 @@ mod tests {
             icon: None,
             has_custom_art: false,
             has_custom_cover: false,
+            logo_art: None,
+            has_custom_logo: false,
+            logo_layout: LogoLayout::default(),
+            has_custom_logo_layout: false,
             playtime_secs: 0,
             last_played: None,
             added_at: 0,
@@ -570,7 +574,44 @@ pub async fn reset_cover(app: AppHandle, id: String) -> CmdResult<Game> {
     .await
 }
 
-/// Looks for the game's splash and cover again. Returns at once; what is
+/// Uses a copy of the chosen image as the logo drawn over the splash art.
+#[tauri::command]
+pub async fn set_custom_logo(app: AppHandle, id: String, image_path: String) -> CmdResult<Game> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.game(&id)?;
+        let copy = art::import_custom_logo(Path::new(&image_path), &state.art_dir, &id).map_err(err)?;
+        state.db.set_custom_logo(&id, Some(&copy.to_string_lossy())).map_err(err)?;
+        state::emit_game(&app, &id);
+        state.game(&id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_logo(app: AppHandle, id: String) -> CmdResult<Game> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.db.set_custom_logo(&id, None).map_err(err)?;
+        let _ = art::clear_custom_logo(&state.art_dir, &id);
+        state::emit_game(&app, &id);
+        state.game(&id)
+    })
+    .await
+}
+
+/// Sets where the logo sits and how large it may be; `None` goes back to
+/// the position the game's launcher records (or the default).
+#[tauri::command]
+pub async fn set_logo_layout(app: AppHandle, state: State<'_, AppState>, id: String, layout: Option<LogoLayout>) -> CmdResult<Game> {
+    state.game(&id)?;
+    let layout = layout.map(|l| LogoLayout::clamped(l.position, f64::from(l.width_pct), f64::from(l.height_pct)));
+    state.db.set_custom_logo_layout(&id, layout.as_ref()).map_err(err)?;
+    state::emit_game(&app, &id);
+    state.game(&id)
+}
+
+/// Looks for the game's splash, cover and logo again. Returns at once; what is
 /// found arrives as `game-updated` events.
 #[tauri::command]
 pub async fn refetch_art(app: AppHandle, id: String) -> CmdResult<()> {

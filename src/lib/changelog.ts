@@ -36,6 +36,26 @@ export const GROUP_LABELS: Record<ChangeKind, string> = { new: 'New', changed: '
 
 export const RELEASES: Release[] = [
 	{
+		version: '0.1.5',
+		date: '2026-12-11',
+		summary: 'Game logos over the splash art, placed where Steam puts them.',
+		groups: [
+			{
+				kind: 'new',
+				items: [
+					{
+						lead: 'Game logos',
+						text: 'A game’s page now shows its logo over the splash art. Steam games use the logo Steam already has on this PC, in the position and size Steam uses for it.'
+					},
+					{
+						lead: 'Your own logo',
+						text: 'On a game’s Artwork tab you can pick your own logo, move it to one of five places and change its size. Right-clicking the splash art gets you there too.'
+					}
+				]
+			}
+		]
+	},
+	{
 		version: '0.1.4',
 		date: '2026-12-11',
 		summary: 'A What’s new list, and the same fonts as Glint.',

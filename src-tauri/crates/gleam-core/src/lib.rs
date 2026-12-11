@@ -154,6 +154,61 @@ pub enum LaunchSpec {
     },
 }
 
+/// Where a game's logo is pinned over its splash art. The five places
+/// Steam's own library uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogoPosition {
+    #[default]
+    BottomLeft,
+    UpperLeft,
+    CenterCenter,
+    UpperCenter,
+    BottomCenter,
+}
+
+impl LogoPosition {
+    /// Reads Steam's `pinned_position` value.
+    pub fn from_steam(s: &str) -> Option<LogoPosition> {
+        Some(match s {
+            "BottomLeft" => LogoPosition::BottomLeft,
+            "UpperLeft" => LogoPosition::UpperLeft,
+            "CenterCenter" => LogoPosition::CenterCenter,
+            "UpperCenter" => LogoPosition::UpperCenter,
+            "BottomCenter" => LogoPosition::BottomCenter,
+            _ => return None,
+        })
+    }
+}
+
+/// Where a logo sits and how big it may be: a box of `width_pct` by
+/// `height_pct` percent of the splash area, pinned at `position`, with the
+/// logo fitted inside it. The same model Steam uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogoLayout {
+    pub position: LogoPosition,
+    /// 1 to 100.
+    pub width_pct: u8,
+    /// 1 to 100.
+    pub height_pct: u8,
+}
+
+impl Default for LogoLayout {
+    /// Steam's default for a game that records no position.
+    fn default() -> Self {
+        LogoLayout { position: LogoPosition::BottomLeft, width_pct: 50, height_pct: 50 }
+    }
+}
+
+impl LogoLayout {
+    /// A layout with both sizes forced into 1..=100.
+    pub fn clamped(position: LogoPosition, width_pct: f64, height_pct: f64) -> LogoLayout {
+        let pct = |v: f64| if v.is_finite() { v.round().clamp(1.0, 100.0) as u8 } else { 50 };
+        LogoLayout { position, width_pct: pct(width_pct), height_pct: pct(height_pct) }
+    }
+}
+
 /// Read-only pointers to artwork a scanner found on disk, plus anything that
 /// helps the art resolver find more.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +220,10 @@ pub struct ArtHints {
     pub cover: Option<PathBuf>,
     /// Small square icon.
     pub icon: Option<PathBuf>,
+    /// The game's title as a transparent image, drawn over the splash art.
+    pub logo: Option<PathBuf>,
+    /// Where the launcher itself places that logo, when it records it.
+    pub logo_layout: Option<LogoLayout>,
     /// Steam app id, when known; lets the resolver use Steam's public CDN.
     pub steam_app_id: Option<u32>,
     /// Official splash-art URL that the launcher's own files point to
@@ -240,6 +299,14 @@ pub struct Game {
     pub has_custom_art: bool,
     /// True when `cover_art` is an image the user chose.
     pub has_custom_cover: bool,
+    /// Absolute path of the logo drawn over the splash art (the user's own
+    /// wins over the one Gleam found).
+    pub logo_art: Option<String>,
+    pub has_custom_logo: bool,
+    /// Where the logo sits: the user's choice, else the launcher's, else the default.
+    pub logo_layout: LogoLayout,
+    /// True when `logo_layout` was set by the user.
+    pub has_custom_logo_layout: bool,
     pub playtime_secs: u64,
     /// Unix timestamp in seconds.
     pub last_played: Option<i64>,
