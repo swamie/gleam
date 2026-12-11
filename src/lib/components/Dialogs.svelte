@@ -12,6 +12,7 @@
 	import UpdateDialog from './UpdateDialog.svelte';
 	import EpicPlaytimeDialog from './EpicPlaytimeDialog.svelte';
 	import ReportDialog from './ReportDialog.svelte';
+	import WhatsNewDialog from './WhatsNewDialog.svelte';
 	import { library } from '$lib/state/library.svelte';
 
 	const d = $derived(ui.dialog);
@@ -22,6 +23,8 @@
 	<AddGamesDialog initialTab={d.tab} onclose={close} />
 {:else if d?.kind === 'settings'}
 	<SettingsDialog onclose={close} />
+{:else if d?.kind === 'whatsNew'}
+	<WhatsNewDialog onclose={close} />
 {:else if d?.kind === 'bugReport'}
 	<ReportDialog mode="bug" onclose={close} />
 {:else if d?.kind === 'rateApp'}

@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "gleam"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "gleam-core",
  "gleam-runtime",
@@ -1410,14 +1410,14 @@ dependencies = [
 
 [[package]]
 name = "gleam-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "gleam-runtime"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "gleam-core",
  "image",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "gleam-scanners"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64 0.22.1",
  "gleam-core",

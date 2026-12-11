@@ -53,7 +53,8 @@ export type DialogState =
 	| { kind: 'update' }
 	| { kind: 'epicPlaytime' }
 	| { kind: 'bugReport' }
-	| { kind: 'rateApp' };
+	| { kind: 'rateApp' }
+	| { kind: 'whatsNew' };
 
 export type ViewMode = 'grid' | 'list';
 export type PageTab = 'play' | 'details' | 'artwork' | 'manage';

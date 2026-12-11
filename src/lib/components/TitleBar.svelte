@@ -6,6 +6,7 @@
   double-click maximises.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Bug from '@lucide/svelte/icons/bug';
 	import Heart from '@lucide/svelte/icons/heart';
@@ -29,6 +30,14 @@
 	const gearOpen = $derived(ui.menu !== null && ui.menu.opener === gearBtn);
 	const pageOpen = $derived(ui.pageId !== null);
 	const activeChips = $derived(library.sources.size + (library.updatesOnly ? 1 : 0));
+
+	let version = $state('');
+	onMount(() => {
+		api.appVersion().then(
+			(v) => (version = v),
+			() => {}
+		);
+	});
 
 	let checking = $state(false);
 	let pollsOpen = $state(false);
@@ -95,10 +104,15 @@
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
 <header class="bar" data-tauri-drag-region>
-	<div class="brand" data-tauri-drag-region title="Gleam">
+	<button
+		type="button"
+		class="brand"
+		aria-label="What’s new in Gleam"
+		title={version ? `Gleam v${version}\nWhat’s new` : 'What’s new in Gleam'}
+		onclick={() => ui.openDialog({ kind: 'whatsNew' })}
+	>
 		<Logo size={18} />
-		<span class="sr-only">Gleam</span>
-	</div>
+	</button>
 
 	<div class="quick">
 		<button type="button" class="icon-btn" aria-label="Report a bug" title="Report a bug" onclick={() => ui.openDialog({ kind: 'bugReport' })}>
@@ -232,12 +246,20 @@
 		border-bottom: 1px solid var(--line);
 	}
 	.brand {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		height: 100%;
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
 		margin-right: 2px;
+		padding: 0;
 		flex: none;
+		border: 0;
+		border-radius: var(--r-md);
+		background: transparent;
+		transition: background var(--dur-fast);
+	}
+	.brand:hover {
+		background: var(--raise);
 	}
 	.quick {
 		display: flex;

@@ -47,9 +47,10 @@
 	}
 	h1 {
 		margin: 18px 0 6px;
-		font-family: var(--font-display);
+		font-family: var(--font-serif);
 		font-size: 24px;
-		font-weight: 650;
+		font-weight: 400;
+		letter-spacing: -0.015em;
 	}
 	p {
 		margin: 0 0 22px;

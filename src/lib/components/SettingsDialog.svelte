@@ -78,7 +78,10 @@
 
 	<section class="about">
 		<Logo size={20} />
-		<p><strong>Gleam</strong>{#if version}&nbsp;· version {version}{/if}</p>
+		<p>
+			<strong>Gleam</strong>{#if version}&nbsp;· version {version}{/if}
+			<button type="button" class="link-btn whats-new" onclick={() => ui.openDialog({ kind: 'whatsNew' })}>What’s new</button>
+		</p>
 		<button type="button" class="btn btn-ghost updates" onclick={() => ui.openDialog({ kind: 'update' })}>
 			Check for updates
 		</button>
@@ -151,6 +154,9 @@
 		gap: 10px;
 		padding-top: 16px;
 		color: var(--dim);
+	}
+	.whats-new {
+		margin-left: 10px;
 	}
 	.about p {
 		margin: 0;

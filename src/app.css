@@ -36,9 +36,12 @@
 	--focus: #ffb454;
 
 	/* Type */
-	--font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-	--font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
-	--font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+	/* The same three stacks Glint uses, so the two apps read alike:
+	   system sans for everything, Georgia for page titles, Cascadia for code. */
+	--font-ui: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+	--font-display: var(--font-ui);
+	--font-serif: 'Georgia', 'Cambria', 'Times New Roman', serif;
+	--font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
 	--text-xs: 11px;
 	--text-sm: 12px;
 	--text-md: 13px;
@@ -82,8 +85,8 @@ body {
 	background: var(--bg);
 	color: var(--text);
 	font-family: var(--font-ui);
-	font-size: var(--text-md);
-	line-height: 1.35;
+	font-size: 13.5px;
+	line-height: 1.4;
 	-webkit-font-smoothing: antialiased;
 	/* Desktop app: chrome text is not selectable; paths opt back in. */
 	user-select: none;
