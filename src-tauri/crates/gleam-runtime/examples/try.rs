@@ -97,7 +97,7 @@ fn main() {
 
 fn resolve(key: String, name: String, source: Source, hints: ArtHints, exe: Option<PathBuf>, out: Option<String>) {
     let dir = out.map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("gleam-art-try"));
-    let req = ArtRequest { key, name, source, exe_path: exe, hints };
+    let req = ArtRequest { key, name, source, source_id: String::new(), exe_path: exe, hints };
     for pass in ["first", "second (cached)"] {
         let started = Instant::now();
         let got = art::resolve(&req, &dir, true);

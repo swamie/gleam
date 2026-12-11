@@ -200,7 +200,12 @@ pub fn game_from_package(pkg: &RegisteredPackage) -> Option<DetectedGame> {
         .or_else(|| pkg.display_name.clone())
         .unwrap_or_else(|| config.identity_name.clone());
     let asset = |rel: &Option<String>| rel.as_deref().and_then(|r| Some(content.join(r)).filter(|p| p.is_file()));
-    let art = ArtHints { hero: asset(&config.splash), icon: asset(&config.logo), ..Default::default() };
+    let art = ArtHints {
+        hero: asset(&config.splash),
+        icon: asset(&config.logo),
+        store_id: config.store_id.clone().filter(|id| !id.trim().is_empty()),
+        ..Default::default()
+    };
     Some(DetectedGame {
         source: Source::Xbox,
         source_id: family.clone(),

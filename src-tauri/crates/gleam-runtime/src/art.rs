@@ -5,6 +5,7 @@
 use super::RuntimeError;
 use crate::imaging::{self, ImageKind, MAX_IMAGE_BYTES, STORED_EXTS};
 use crate::net::{self, FetchError};
+use crate::official_art::{self, ArtLinks};
 use gleam_core::{ArtHints, Source};
 use std::fs;
 use std::io;
@@ -16,6 +17,8 @@ pub struct ArtRequest {
     pub key: String,
     pub name: String,
     pub source: Source,
+    /// The game's id within its launcher (Riot: `<product>.<patchline>`).
+    pub source_id: String,
     pub exe_path: Option<PathBuf>,
     pub hints: ArtHints,
 }
@@ -41,6 +44,9 @@ const MIN_ICON_SIZE: u32 = 64;
 /// User-chosen images may be a little larger than downloaded ones.
 const MAX_CUSTOM_BYTES: u64 = 40 * 1024 * 1024;
 const CUSTOM_PREFIX: &str = "custom-";
+/// A user-chosen cover lives beside the splash under its own prefix, so
+/// replacing one never deletes the other.
+const CUSTOM_COVER_PREFIX: &str = "cover-custom-";
 
 /// Finds the best artwork for a game and stores copies under
 /// `art_dir/<key>/`. Only goes online when `allow_online` is true.
@@ -51,15 +57,23 @@ pub fn resolve(req: &ArtRequest, art_dir: &Path, allow_online: bool) -> Resolved
     let Some(key) = safe_key(&req.key) else { return ResolvedArt::default() };
     let dir = absolute(art_dir).join(key);
     let mut steam = SteamLookup { name: &req.name, app_id: req.hints.steam_app_id, searched: false, online: allow_online };
+    let mut official = OfficialLookup { req, links: None, online: allow_online };
 
+    // Order for each slot: what is already cached, a file the launcher has
+    // on disk, a link the launcher's own files give, the publisher's public
+    // catalogue, and finally Steam (by app id, or an exact-name match).
     let hero = guard(|| {
         cached(&dir, "hero")
             .or_else(|| from_hint(req.hints.hero.as_deref(), &dir, "hero"))
+            .or_else(|| from_url(req.hints.hero_url.as_deref(), &dir, "hero", allow_online))
+            .or_else(|| from_url(official.links().hero.as_deref(), &dir, "hero", allow_online))
             .or_else(|| steam.download(&dir, "hero", &["library_hero.jpg", "header.jpg"]))
     });
     let cover = guard(|| {
         cached(&dir, "cover")
             .or_else(|| from_hint(req.hints.cover.as_deref(), &dir, "cover"))
+            .or_else(|| from_url(req.hints.cover_url.as_deref(), &dir, "cover", allow_online))
+            .or_else(|| from_url(official.links().cover.as_deref(), &dir, "cover", allow_online))
             // Many apps' plain 600x900 file is really 300x450; the _2x one is 600x900.
             .or_else(|| steam.download(&dir, "cover", &["library_600x900_2x.jpg", "library_600x900.jpg"]))
     });
@@ -70,6 +84,34 @@ pub fn resolve(req: &ArtRequest, art_dir: &Path, allow_online: bool) -> Resolved
 /// Copies a user-chosen image into `art_dir/<key>/` under a fresh file
 /// name and returns the copy's path. The original is left untouched.
 pub fn import_custom(src: &Path, art_dir: &Path, key: &str) -> Result<PathBuf, RuntimeError> {
+    import_with_prefix(src, art_dir, key, CUSTOM_PREFIX)
+}
+
+/// Like [`import_custom`], for the game's cover (the portrait tile).
+pub fn import_custom_cover(src: &Path, art_dir: &Path, key: &str) -> Result<PathBuf, RuntimeError> {
+    import_with_prefix(src, art_dir, key, CUSTOM_COVER_PREFIX)
+}
+
+/// Deletes Gleam's copy of the custom cover for `key`, if any.
+pub fn clear_custom_cover(art_dir: &Path, key: &str) -> Result<(), RuntimeError> {
+    let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
+    remove_custom_files(&absolute(art_dir).join(key), CUSTOM_COVER_PREFIX, None)
+}
+
+/// Forgets the automatically found splash and cover for `key` (never the
+/// user's own images or the icon), so the next [`resolve`] looks again.
+pub fn forget_found(art_dir: &Path, key: &str) -> Result<(), RuntimeError> {
+    let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
+    let dir = absolute(art_dir).join(key);
+    for slot in ["hero", "cover"] {
+        while let Some(path) = cached(&dir, slot) {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+fn import_with_prefix(src: &Path, art_dir: &Path, key: &str, prefix: &str) -> Result<PathBuf, RuntimeError> {
     let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
     let bytes = imaging::read_capped(src, MAX_CUSTOM_BYTES)?;
     let kind = imaging::sniff(&bytes)
@@ -81,21 +123,21 @@ pub fn import_custom(src: &Path, art_dir: &Path, key: &str) -> Result<PathBuf, R
     fs::create_dir_all(&dir)?;
     let mut millis = unix_millis();
     let name = loop {
-        let name = format!("{CUSTOM_PREFIX}{millis}.{}", kind.ext());
+        let name = format!("{prefix}{millis}.{}", kind.ext());
         if !dir.join(&name).exists() {
             break name;
         }
         millis += 1;
     };
     let copy = imaging::write_atomic(&dir, &name, &bytes)?;
-    remove_custom_files(&dir, Some(&name))?;
+    remove_custom_files(&dir, prefix, Some(&name))?;
     Ok(copy)
 }
 
 /// Deletes Gleam's copy of the custom image for `key`, if any.
 pub fn clear_custom(art_dir: &Path, key: &str) -> Result<(), RuntimeError> {
     let key = safe_key(key).ok_or_else(|| RuntimeError::Other(format!("invalid art key {key:?}")))?;
-    remove_custom_files(&absolute(art_dir).join(key), None)
+    remove_custom_files(&absolute(art_dir).join(key), CUSTOM_PREFIX, None)
 }
 
 /// Deletes everything Gleam cached for `key`.
@@ -156,7 +198,7 @@ fn guard(f: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok().flatten()
 }
 
-fn remove_custom_files(dir: &Path, keep: Option<&str>) -> Result<(), RuntimeError> {
+fn remove_custom_files(dir: &Path, prefix: &str, keep: Option<&str>) -> Result<(), RuntimeError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -165,7 +207,7 @@ fn remove_custom_files(dir: &Path, keep: Option<&str>) -> Result<(), RuntimeErro
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
-        if is_file && name.starts_with(CUSTOM_PREFIX) && Some(name.as_str()) != keep {
+        if is_file && name.starts_with(prefix) && Some(name.as_str()) != keep {
             fs::remove_file(entry.path())?;
         }
     }
@@ -183,6 +225,42 @@ fn cached(dir: &Path, slot: &str) -> Option<PathBuf> {
 fn from_hint(hint: Option<&Path>, dir: &Path, slot: &str) -> Option<PathBuf> {
     let bytes = imaging::read_capped(hint?, MAX_IMAGE_BYTES).ok()?;
     store(&bytes, dir, slot)
+}
+
+/// Downloads an official image link (HTTPS only) into the art dir. The
+/// bytes are validated as an image like any other source.
+fn from_url(url: Option<&str>, dir: &Path, slot: &str, online: bool) -> Option<PathBuf> {
+    let url = url?;
+    if !online || !url.starts_with("https://") {
+        return None;
+    }
+    let bytes = net::get_bytes(url, MAX_IMAGE_BYTES).ok()?;
+    store(&bytes, dir, slot)
+}
+
+/// Asks the publisher's public catalogue for artwork links, once per
+/// [`resolve`] call and only when a slot actually needs them.
+struct OfficialLookup<'a> {
+    req: &'a ArtRequest,
+    links: Option<ArtLinks>,
+    online: bool,
+}
+
+impl OfficialLookup<'_> {
+    fn links(&mut self) -> &ArtLinks {
+        let (req, online) = (self.req, self.online);
+        self.links.get_or_insert_with(|| {
+            if !online {
+                return ArtLinks::default();
+            }
+            match req.source {
+                // Riot's id is `<product>.<patchline>`, e.g. `valorant.live`.
+                Source::Riot => official_art::lookup_riot(req.source_id.split('.').next().unwrap_or("")),
+                Source::Xbox => req.hints.store_id.as_deref().map(official_art::lookup_store).unwrap_or_default(),
+                _ => ArtLinks::default(),
+            }
+        })
+    }
 }
 
 /// Validates and stores image bytes as `dir/<slot>.<ext>`. Icons in `.ico`
@@ -372,7 +450,14 @@ mod tests {
     use crate::imaging::tests::{tiny_jpeg, tiny_png};
 
     fn request(key: &str) -> ArtRequest {
-        ArtRequest { key: key.into(), name: "Test".into(), source: Source::Standalone, exe_path: None, hints: ArtHints::default() }
+        ArtRequest {
+            key: key.into(),
+            name: "Test".into(),
+            source: Source::Standalone,
+            source_id: "test".into(),
+            exe_path: None,
+            hints: ArtHints::default(),
+        }
     }
 
     #[test]

@@ -44,6 +44,20 @@ export interface Api {
 	 * mismatch is returned instead.
 	 */
 	launchGame(id: string, force?: boolean): Promise<LaunchOutcome>;
+	/**
+	 * Gives up on a launch that hasn't produced a running game: Gleam stops
+	 * waiting and stops nudging the launcher. Nothing already opened is closed.
+	 */
+	cancelLaunch(id: string): Promise<void>;
+	/**
+	 * Asks the game's launcher to update it, without starting the game.
+	 * Steam starts the update by itself; other launchers are opened on the
+	 * game, where their own Update button is. Resolves once the request is
+	 * sent; the game's `updateState` then moves to `updating` and finally
+	 * `current` through onGameUpdated / onGamesChanged. Rejects for launchers
+	 * Gleam cannot ask (see `canUpdate`).
+	 */
+	updateGame(id: string): Promise<void>;
 	/** Switches Steam to the game's account (no password involved), then starts the game. */
 	switchAccountAndLaunch(id: string): Promise<void>;
 	/** Switches a launcher to another remembered account and starts it again. */
@@ -72,6 +86,16 @@ export interface Api {
 	setCustomArt(id: string, imagePath: string): Promise<Game>;
 	/** Goes back to the automatic splash art. */
 	resetArt(id: string): Promise<Game>;
+	/** Uses a copy of the image at imagePath as the game's cover (the portrait tile in the grid). */
+	setCustomCover(id: string, imagePath: string): Promise<Game>;
+	/** Goes back to the automatic cover. */
+	resetCover(id: string): Promise<Game>;
+	/**
+	 * Looks for the game's artwork again (launcher files first, then official
+	 * online sources if allowed). Resolves at once; anything found arrives
+	 * through onGameUpdated.
+	 */
+	refetchArt(id: string): Promise<void>;
 	renameGame(id: string, name: string): Promise<Game>;
 	setExecutable(id: string, exePath: string): Promise<Game>;
 	/** Removes the entry from Gleam only; the game's files are not touched. */
@@ -108,6 +132,8 @@ const tauriApi: Api = {
 	addDetected: (games) => invoke('add_detected', { games }),
 	addStandalone: (exePath) => invoke('add_standalone', { exePath }),
 	launchGame: (id, force) => invoke('launch_game', { id, force: force ?? false }),
+	cancelLaunch: (id) => invoke('cancel_launch', { id }),
+	updateGame: (id) => invoke('update_game', { id }),
 	switchAccountAndLaunch: (id) => invoke('switch_account_and_launch', { id }),
 	switchAccount: (source, accountId) => invoke('switch_account', { source, accountId }),
 	listAccounts: (source) => invoke('list_accounts', { source }),
@@ -120,6 +146,9 @@ const tauriApi: Api = {
 	uninstallGame: (id) => invoke('uninstall_game', { id }),
 	setCustomArt: (id, imagePath) => invoke('set_custom_art', { id, imagePath }),
 	resetArt: (id) => invoke('reset_art', { id }),
+	setCustomCover: (id, imagePath) => invoke('set_custom_cover', { id, imagePath }),
+	resetCover: (id) => invoke('reset_cover', { id }),
+	refetchArt: (id) => invoke('refetch_art', { id }),
 	renameGame: (id, name) => invoke('rename_game', { id, name }),
 	setExecutable: (id, exePath) => invoke('set_executable', { id, exePath }),
 	removeGame: (id) => invoke('remove_game', { id }),
@@ -160,6 +189,11 @@ const tauriApi: Api = {
 export const inApp = isTauri();
 
 export const api: Api = inApp ? tauriApi : mockApi;
+
+/** Launchers Gleam can ask to update a game (see Api.updateGame). */
+export function canUpdate(game: Game): boolean {
+	return game.source === 'steam' || game.source === 'battlenet';
+}
 
 /**
  * Turns an art path from a Game into something an <img> can load.

@@ -81,8 +81,7 @@
 </script>
 
 <p class="intro">
-	Gleam looks one level inside each folder for games that didn’t come from a launcher. Nothing is added until you
-	choose.
+	Gleam looks one level inside each folder for games that didn’t come from a launcher. You choose what to add.
 </p>
 
 <FolderList />
@@ -124,7 +123,7 @@
 							disabled={done}
 							onchange={(e) => toggle(c, e.currentTarget.checked)}
 						/>
-						<span class="box" aria-hidden="true"><Check size={13} strokeWidth={3} /></span>
+						<span class="check-box" aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
 						<span class="col">
 							<span class="name truncate" title={c.game.name}>{c.game.name}</span>
 							<span class="path truncate" title={c.game.exePath ?? c.game.installDir}
@@ -158,7 +157,7 @@
 <style>
 	.intro {
 		margin: 0 0 14px;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	.scanbar {
 		display: flex;
@@ -173,11 +172,11 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		color: var(--text-2);
+		color: var(--mute);
 		font-size: var(--text-sm);
 	}
 	.none {
-		color: var(--text-3);
+		color: var(--dim);
 		margin: 12px 0 0;
 	}
 	.err {
@@ -204,7 +203,7 @@
 		max-width: 100%;
 		padding: 0 6px;
 		margin-left: 8px;
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-xs);
 	}
 	.cand {
@@ -226,27 +225,9 @@
 		width: 1px;
 		height: 1px;
 	}
-	.box {
-		display: grid;
-		place-items: center;
-		flex: none;
-		width: 18px;
-		height: 18px;
-		border-radius: 5px;
-		border: 1.5px solid var(--text-3);
-		color: transparent;
-	}
-	.cand input:checked + .box {
-		background: var(--gleam);
-		border-color: transparent;
-		color: var(--accent-ink);
-	}
-	.cand.done input:checked + .box {
-		background: var(--bg-4);
-		color: var(--text-3);
-	}
-	.cand input:focus-visible + .box {
-		box-shadow: var(--focus-ring);
+	.cand.done input:checked + .check-box {
+		background: var(--raise-2);
+		color: var(--dim);
 	}
 	.col {
 		flex: 1;
@@ -258,17 +239,17 @@
 		font-weight: 500;
 	}
 	.done .name {
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	.path {
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	.tag {
 		flex: none;
 		font-size: var(--text-xs);
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	/* Stays visible at the bottom of the dialog while the list scrolls. */
 	.footer {
@@ -276,15 +257,15 @@
 		bottom: -18px;
 		display: flex;
 		align-items: center;
-		gap: var(--sp-2);
-		margin: 6px -22px -18px;
-		padding: 12px 22px 18px;
-		background: linear-gradient(to bottom, rgb(13 18 38 / 0.85), var(--bg-1) 40%);
+		gap: 8px;
+		margin: 6px -20px -18px;
+		padding: 12px 20px 18px;
+		background: var(--panel);
 		border-top: 1px solid var(--line);
 	}
 	.count {
 		flex: 1;
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 	}
 </style>

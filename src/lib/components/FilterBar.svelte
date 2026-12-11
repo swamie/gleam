@@ -1,27 +1,66 @@
-<!-- Source chips (multi-select, with counts) and the sort choice. -->
+<!--
+  The filter row: All, one chip per launcher that has games (multi-select),
+  Needs update, a one-click clear, and the sort menu. When the row is hidden
+  but filters are on, a one-line summary with Clear stays in its place.
+-->
 <script lang="ts">
-	import { slide } from 'svelte/transition';
-	import { prefersReducedMotion } from 'svelte/motion';
-	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import { SOURCE_NAMES } from '$lib/types';
 	import { library, SORT_LABELS, SOURCE_ORDER, type SortKey } from '$lib/state/library.svelte';
+	import { ui } from '$lib/state/ui.svelte';
+	import { plural } from '$lib/format';
 
-	const uid = $props.id();
+	let { collapsed = false }: { collapsed?: boolean } = $props();
+
 	const chips = $derived(SOURCE_ORDER.filter((s) => library.counts[s] > 0));
 	const sortKeys = Object.keys(SORT_LABELS) as SortKey[];
+	const allOn = $derived(!library.chipFiltering);
+	const summary = $derived(
+		[
+			...SOURCE_ORDER.filter((s) => library.sources.has(s)).map((s) => SOURCE_NAMES[s]),
+			...(library.updatesOnly ? ['Needs update'] : [])
+		].join(', ')
+	);
+
+	let sortBtn = $state<HTMLButtonElement | null>(null);
+	const sortOpen = $derived(ui.menu !== null && ui.menu.opener === sortBtn);
+
+	function openSort() {
+		if (!sortBtn) return;
+		if (sortOpen) return ui.closeMenu(true);
+		const r = sortBtn.getBoundingClientRect();
+		ui.openMenu({
+			x: r.right - 180,
+			y: r.bottom + 4,
+			label: 'Sort games by',
+			opener: sortBtn,
+			items: sortKeys.map((k) => ({
+				label: SORT_LABELS[k],
+				checked: library.sort === k,
+				onSelect: () => library.setSort(k)
+			}))
+		});
+	}
 </script>
 
-<div
-	id="filter-bar"
-	class="filters"
-	role="region"
-	aria-label="Filter and sort"
-	transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
->
-	<div class="inner">
-		<div class="chips" role="group" aria-labelledby="{uid}-src">
-			<span class="label" id="{uid}-src">Library</span>
+{#if collapsed}
+	{#if library.chipFiltering}
+		<div class="row summary" role="status">
+			<span class="truncate">
+				Showing {library.visible.length} of {plural(library.games.length, 'game')} · <b>{summary}</b>
+			</span>
+			<button type="button" class="clear" onclick={() => library.showAll()}>
+				<X size={13} aria-hidden="true" />Clear filters
+			</button>
+		</div>
+	{/if}
+{:else}
+	<div id="filter-row" class="row" role="region" aria-label="Filter and sort">
+		<div class="chips" role="group" aria-label="Show">
+			<button type="button" class="chip" class:on={allOn} aria-pressed={allOn} onclick={() => library.showAll()}>
+				All <b>{library.games.length}</b>
+			</button>
 			{#each chips as s (s)}
 				{@const on = library.sources.has(s)}
 				<button
@@ -29,133 +68,149 @@
 					class="chip"
 					class:on
 					aria-pressed={on}
-					style="--c: var(--src-{s})"
 					onclick={() => library.toggleSource(s)}
 				>
-					{#if on}<Check size={13} strokeWidth={2.6} aria-hidden="true" />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-					{SOURCE_NAMES[s]}
-					<span class="count">{library.counts[s]}</span>
+					{SOURCE_NAMES[s]} <b>{library.counts[s]}</b>
 				</button>
 			{/each}
-		</div>
-
-		<div class="right">
-			<label class="sort">
-				<span class="label">Sort</span>
-				<select value={library.sort} onchange={(e) => library.setSort(e.currentTarget.value as SortKey)}>
-					{#each sortKeys as k (k)}
-						<option value={k}>{SORT_LABELS[k]}</option>
-					{/each}
-				</select>
-			</label>
-			{#if library.filtering}
-				<button type="button" class="btn btn-ghost clear" onclick={() => library.clearFilters()}>
-					<X size={14} aria-hidden="true" />Clear filters
+			{#if library.updateCount > 0 || library.updatesOnly}
+				<button
+					type="button"
+					class="chip warn"
+					class:on={library.updatesOnly}
+					aria-pressed={library.updatesOnly}
+					onclick={() => (library.updatesOnly = !library.updatesOnly)}
+				>
+					Needs update <b>{library.updateCount}</b>
 				</button>
 			{/if}
 		</div>
+
+		{#if library.filtering}
+			<button type="button" class="clear" onclick={() => library.clearFilters()}>
+				<X size={13} aria-hidden="true" />Clear filters
+			</button>
+		{/if}
+
+		<button
+			bind:this={sortBtn}
+			type="button"
+			class="sort"
+			aria-haspopup="menu"
+			aria-expanded={sortOpen}
+			onclick={openSort}
+		>
+			Sort <b>{SORT_LABELS[library.sort]}</b><ChevronDown size={13} strokeWidth={2.6} aria-hidden="true" />
+		</button>
 	</div>
-</div>
+{/if}
 
 <style>
-	.filters {
+	.row {
 		position: relative;
 		z-index: 4;
 		flex: none;
-		background: var(--glass);
-		backdrop-filter: blur(20px) saturate(1.2);
-		border-bottom: 1px solid var(--line);
-	}
-	.inner {
 		display: flex;
 		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px 16px;
-		padding: 8px 14px;
-		min-height: 48px;
+		gap: 10px;
+		min-height: 46px;
+		padding: 0 20px 0 28px;
 	}
 	.chips {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 6px;
-		flex: 1;
-		min-width: 0;
-	}
-	.label {
-		margin-right: 4px;
-		color: var(--text-3);
-		font-size: var(--text-xs);
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
+		gap: 4px 6px;
+		padding: 8px 0;
 	}
 	.chip {
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		height: 30px;
-		padding: 0 10px 0 10px;
-		border-radius: var(--r-pill);
-		border: 1px solid var(--line-strong);
-		background: rgb(255 255 255 / 0.03);
-		color: var(--text-2);
-		font-size: var(--text-sm);
-		font-weight: 500;
+		height: 26px;
+		padding: 0 11px;
+		border: 0;
+		border-radius: 13px;
+		background: transparent;
+		color: var(--mute);
+		font-weight: 600;
 		white-space: nowrap;
 		transition:
 			background var(--dur-fast),
-			border-color var(--dur-fast),
 			color var(--dur-fast);
 	}
+	.chip b {
+		font-weight: 600;
+		color: var(--dim);
+		font-variant-numeric: tabular-nums;
+	}
 	.chip:hover {
-		background: rgb(255 255 255 / 0.07);
-		color: var(--text-1);
+		color: var(--text);
+		background: var(--raise);
 	}
 	.chip.on {
-		background: var(--accent-wash-strong);
-		border-color: rgb(255 176 112 / 0.55);
-		color: var(--accent-text);
+		background: var(--raise);
+		color: var(--text);
+		box-shadow: inset 0 0 0 1px var(--line-2);
 	}
-	.dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--c);
+	.chip.on b {
+		color: var(--mute);
 	}
-	.count {
-		min-width: 18px;
-		padding: 0 5px;
-		border-radius: var(--r-pill);
-		background: rgb(255 255 255 / 0.08);
-		font-size: 11px;
-		font-variant-numeric: tabular-nums;
-		text-align: center;
+	.chip.warn,
+	.chip.warn b {
+		color: var(--accent);
 	}
-	.right {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		margin-left: auto;
-	}
-	.sort {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-	}
-	select {
-		height: 30px;
-		padding: 0 8px;
-		border-radius: var(--r-md);
-		border: 1px solid var(--line-strong);
-		background: var(--bg-2);
-		color: var(--text-1);
-		font-size: var(--text-sm);
+	.chip.warn.on {
+		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 	.clear {
-		height: 30px;
-		padding: 0 10px;
-		font-size: var(--text-sm);
-		color: var(--accent-text);
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 26px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--accent);
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.clear:hover {
+		background: var(--raise);
+	}
+	.sort {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--mute);
+		white-space: nowrap;
+	}
+	.sort b {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.sort:hover,
+	.sort[aria-expanded='true'] {
+		background: var(--raise);
+	}
+	.summary {
+		min-height: 34px;
+		gap: 12px;
+		color: var(--mute);
+		border-bottom: 1px solid var(--line);
+	}
+	.summary b {
+		color: var(--text);
+		font-weight: 600;
 	}
 </style>

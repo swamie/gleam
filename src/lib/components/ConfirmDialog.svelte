@@ -56,9 +56,8 @@
 
 <style>
 	.copy {
-		color: var(--text-2);
-		font-size: var(--text-lg);
-		line-height: 1.55;
+		color: var(--mute);
+		line-height: 1.5;
 	}
 	.copy :global(p) {
 		margin: 0 0 10px;
@@ -67,7 +66,7 @@
 		margin-bottom: 0;
 	}
 	.copy :global(strong) {
-		color: var(--text-1);
+		color: var(--text);
 		font-weight: 600;
 	}
 </style>

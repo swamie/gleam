@@ -32,7 +32,11 @@ class AccountsStore {
 
 export const accounts = new AccountsStore();
 
-/** "Profile name (sign-in name)", or just one of them when they match. */
+/**
+ * "Profile name (sign-in name)", or just one of them when they match.
+ * A profile name is shown exactly as Steam has it, even when it is made of
+ * invisible characters (a deliberately blank name stays blank).
+ */
 export function accountLabel(a: LauncherAccount): string {
 	if (!a.displayName || a.displayName.toLowerCase() === a.login.toLowerCase()) return a.login;
 	return `${a.displayName} (${a.login})`;

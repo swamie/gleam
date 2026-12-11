@@ -1,78 +1,111 @@
+<!--
+  The big button in the game page's play bar: PLAY, UPDATE (when the
+  launcher can be asked to update), UPDATING…, Starting…, Running.
+-->
 <script lang="ts">
 	import Play from '@lucide/svelte/icons/play';
+	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import type { Game } from '$lib/types';
 	import { library } from '$lib/state/library.svelte';
 
 	let { game }: { game: Game } = $props();
-	const starting = $derived(library.starting.has(game.id));
-	const state = $derived(game.running ? 'running' : starting ? 'starting' : 'idle');
+	const state = $derived(library.primaryAction(game));
+	const updateHint = $derived(
+		game.source === 'steam'
+			? 'Steam checks the game’s files, then downloads the update. The game is not started.'
+			: game.source === 'battlenet'
+				? 'Opens Battle.net on this game, where you can start the update.'
+				: undefined
+	);
+
+	function onclick() {
+		if (state === 'play') void library.play(game);
+		else if (state === 'update') void library.update(game);
+	}
 </script>
 
 <button
 	type="button"
 	class="play {state}"
-	aria-disabled={state !== 'idle'}
-	aria-busy={state === 'starting'}
-	aria-label={state === 'idle' ? `Play ${game.name}` : undefined}
-	onclick={() => library.play(game)}
+	aria-disabled={state !== 'play' && state !== 'update'}
+	aria-busy={state === 'starting' || state === 'updating'}
+	aria-label={state === 'play' ? `Play ${game.name}` : state === 'update' ? `Update ${game.name}` : undefined}
+	title={state === 'update' ? updateHint : undefined}
+	{onclick}
 >
 	{#if state === 'running'}
 		<span class="dot" aria-hidden="true"></span>Running
 	{:else if state === 'starting'}
-		<LoaderCircle size={18} class="spin" aria-hidden="true" />Starting…
+		<LoaderCircle size={20} class="spin" aria-hidden="true" />Starting…
+	{:else if state === 'updating'}
+		<LoaderCircle size={20} class="spin" aria-hidden="true" />Updating…
+	{:else if state === 'update'}
+		<Download size={20} strokeWidth={2.6} aria-hidden="true" />Update
 	{:else}
-		<Play size={17} fill="currentColor" aria-hidden="true" />Play
+		<Play size={18} fill="currentColor" aria-hidden="true" />Play
 	{/if}
 </button>
 
 <style>
 	.play {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 10px;
-		height: 46px;
-		min-width: 168px;
-		padding: 0 26px;
+		gap: 12px;
+		width: var(--play-w, 248px);
+		height: 64px;
+		padding: 0 16px;
 		border: 0;
-		border-radius: 11px;
-		background: var(--gleam);
+		border-radius: var(--r-sm);
+		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 16px;
-		font-weight: 650;
-		letter-spacing: 0.01em;
+		font-family: var(--font-display);
+		font-size: 21px;
+		font-weight: 800;
+		letter-spacing: 0.14em;
+		text-transform: uppercase;
+		white-space: nowrap;
 		box-shadow:
-			0 10px 30px -10px rgb(255 138 92 / 0.65),
-			inset 0 1px 0 rgb(255 255 255 / 0.35);
-		transition:
-			transform var(--dur-fast),
-			filter var(--dur-fast),
-			box-shadow var(--dur-med);
+			inset 0 -5px 0 rgb(0 0 0 / 0.22),
+			inset 0 2px 0 rgb(255 255 255 / 0.28),
+			0 0 0 3px var(--panel);
+		transition: background var(--dur-fast);
 	}
-	.play.idle:hover {
-		filter: brightness(1.06);
-		transform: translateY(-1px);
+	.play.play:hover,
+	.play.update:hover {
+		background: var(--accent-hover);
+	}
+	.play.play:active,
+	.play.update:active {
 		box-shadow:
-			0 14px 34px -10px rgb(255 138 92 / 0.8),
-			inset 0 1px 0 rgb(255 255 255 / 0.35);
+			inset 0 -2px 0 rgb(0 0 0 / 0.22),
+			inset 0 2px 0 rgb(255 255 255 / 0.2),
+			0 0 0 3px var(--panel);
 	}
-	.play.idle:active {
-		transform: translateY(0);
+	.play:focus-visible {
+		outline: 2px solid var(--text);
+		outline-offset: 4px;
 	}
-	.play.starting {
-		filter: saturate(0.75);
+	.play.starting,
+	.play.updating {
+		background: #d99a48;
+		font-size: 17px;
+		letter-spacing: 0.08em;
 	}
 	.play.running {
-		background: rgb(127 220 176 / 0.14);
-		color: var(--running);
-		box-shadow: inset 0 0 0 1px rgb(127 220 176 / 0.45);
+		background: var(--raise);
+		color: var(--ok);
+		font-size: 17px;
+		letter-spacing: 0.08em;
+		box-shadow:
+			inset 0 0 0 1px var(--ok),
+			0 0 0 3px var(--panel);
 	}
 	.dot {
-		width: 9px;
-		height: 9px;
+		width: 10px;
+		height: 10px;
 		border-radius: 50%;
-		background: var(--running);
-		animation: pulse-dot 1.6s ease-in-out infinite;
+		background: var(--ok);
 	}
 </style>

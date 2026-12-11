@@ -1,16 +1,18 @@
 <!--
-  The one popup menu: game context menu, "More" menu and the "…" menu all
-  render here from ui.menu. Arrow keys move, Enter/Space choose, Esc closes
-  and returns focus to the opener.
+  The one popup menu: game context menu, the settings menu and the sort menu
+  all render here from ui.menu. Arrow keys move, Enter/Space choose, Esc
+  closes and returns focus to the opener.
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import Check from '@lucide/svelte/icons/check';
 	import { ui, type MenuItem } from '$lib/state/ui.svelte';
 
 	let el = $state<HTMLDivElement | null>(null);
 	let pos = $state({ x: 0, y: 0, ready: false });
 	const menu = $derived(ui.menu);
 	const uid = $props.id();
+	const radio = $derived(menu?.items.some((e) => e.kind !== 'separator' && e.checked !== undefined) ?? false);
 
 	$effect(() => {
 		const m = menu;
@@ -22,14 +24,20 @@
 			const pad = 8;
 			const x = Math.max(pad, Math.min(m.x, window.innerWidth - r.width - pad));
 			let y = m.y;
-			if (y + r.height > window.innerHeight - pad) y = Math.max(pad, window.innerHeight - r.height - pad);
+			if (y + r.height > window.innerHeight - pad) {
+				y =
+					m.anchorTop !== undefined && m.anchorTop - r.height - 6 >= pad
+						? m.anchorTop - r.height - 6
+						: Math.max(pad, window.innerHeight - r.height - pad);
+			}
 			pos = { x, y, ready: true };
-			items()[0]?.focus();
+			const list = items();
+			(list.find((i) => i.getAttribute('aria-checked') === 'true') ?? list[0])?.focus();
 		});
 	});
 
 	function items(): HTMLElement[] {
-		return el ? Array.from(el.querySelectorAll<HTMLElement>('[role="menuitem"]')) : [];
+		return el ? Array.from(el.querySelectorAll<HTMLElement>('[role^="menuitem"]')) : [];
 	}
 
 	function move(delta: number | 'first' | 'last') {
@@ -101,11 +109,7 @@
 	}
 </script>
 
-<svelte:window
-	onpointerdowncapture={onWindowPointerDown}
-	onresize={onWindowChange}
-	onblur={onWindowChange}
-/>
+<svelte:window onpointerdowncapture={onWindowPointerDown} onresize={onWindowChange} onblur={onWindowChange} />
 
 {#if menu}
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -127,7 +131,8 @@
 				{@const Icon = entry.icon}
 				<button
 					type="button"
-					role="menuitem"
+					role={entry.checked !== undefined ? 'menuitemradio' : 'menuitem'}
+					aria-checked={entry.checked !== undefined ? entry.checked : undefined}
 					tabindex="-1"
 					class="item"
 					class:danger={entry.danger}
@@ -135,9 +140,11 @@
 					aria-describedby={entry.hint ? `${uid}-hint-${i}` : undefined}
 					onclick={() => choose(entry)}
 				>
-					<span class="ico" aria-hidden="true">
-						{#if Icon}<Icon size={15} />{/if}
-					</span>
+					{#if radio || Icon}
+						<span class="ico" aria-hidden="true">
+							{#if entry.checked}<Check size={15} strokeWidth={2.4} />{:else if Icon}<Icon size={15} />{/if}
+						</span>
+					{/if}
 					<span class="text">
 						<span class="label">{entry.label}</span>
 						{#if entry.hint}
@@ -154,47 +161,42 @@
 	.menu {
 		position: fixed;
 		z-index: 50;
-		min-width: 220px;
+		min-width: 200px;
 		max-width: 300px;
-		padding: 5px;
+		padding: 4px;
 		border-radius: var(--r-lg);
-		background: var(--glass-strong);
-		backdrop-filter: blur(18px) saturate(1.3);
+		border: 1px solid var(--line-2);
+		background: var(--panel);
 		box-shadow: var(--shadow-pop);
 		opacity: 0;
-		transform: translateY(-3px);
 	}
 	.menu.ready {
 		opacity: 1;
-		transform: none;
-		transition:
-			opacity var(--dur-fast),
-			transform var(--dur-med) var(--ease-out);
+		transition: opacity var(--dur-fast);
 	}
 	.item {
 		display: flex;
 		align-items: flex-start;
 		gap: 10px;
 		width: 100%;
-		padding: 7px 10px;
+		padding: 6px 10px;
 		border: 0;
 		border-radius: var(--r-sm);
 		background: transparent;
 		text-align: left;
-		color: var(--text-1);
+		color: var(--text);
 		font-size: var(--text-md);
 	}
 	.item:hover,
 	.item:focus-visible {
-		background: rgb(255 255 255 / 0.08);
-		box-shadow: none;
+		background: var(--raise-2);
 	}
 	.item:focus-visible {
 		outline: 2px solid var(--focus);
 		outline-offset: -2px;
 	}
 	.item[aria-disabled='true'] {
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	.item[aria-disabled='true']:hover {
 		background: transparent;
@@ -202,13 +204,16 @@
 	.item.danger:not([aria-disabled='true']) {
 		color: var(--danger);
 	}
+	.item[aria-checked='true'] .ico {
+		color: var(--accent);
+	}
 	.ico {
 		display: grid;
 		place-items: center;
 		width: 16px;
-		height: 20px;
+		height: 18px;
 		flex: none;
-		opacity: 0.85;
+		color: var(--mute);
 	}
 	.text {
 		display: flex;
@@ -216,16 +221,16 @@
 		min-width: 0;
 	}
 	.label {
-		line-height: 20px;
+		line-height: 18px;
 	}
 	.hint {
 		font-size: var(--text-xs);
-		color: var(--text-3);
+		color: var(--dim);
 		line-height: 1.35;
 	}
 	.sep {
 		height: 1px;
-		margin: 5px 8px;
-		background: var(--line-strong);
+		margin: 4px 6px;
+		background: var(--line);
 	}
 </style>

@@ -71,18 +71,19 @@
 		height: 100%;
 		border: 0;
 		background: transparent;
-		color: var(--text-2);
+		color: var(--mute);
 		transition: background var(--dur-fast);
 	}
 	button:hover {
-		background: rgb(255 255 255 / 0.08);
-		color: var(--text-1);
+		background: var(--raise);
+		color: var(--text);
 	}
 	.close:hover {
 		background: #c42b3c;
 		color: #fff;
 	}
 	button:focus-visible {
-		box-shadow: inset 0 0 0 2px var(--focus);
+		outline: 2px solid var(--focus);
+		outline-offset: -2px;
 	}
 </style>

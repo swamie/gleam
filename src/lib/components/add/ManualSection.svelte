@@ -50,14 +50,14 @@
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 4px;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	p {
 		margin: 0 0 8px;
 		max-width: 52ch;
 	}
 	.muted {
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 	}
 	code {
@@ -66,7 +66,7 @@
 		padding: 1px 5px;
 		border-radius: 4px;
 		background: rgb(255 255 255 / 0.07);
-		color: var(--text-1);
+		color: var(--text);
 	}
 	.big {
 		margin-top: 12px;

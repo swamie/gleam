@@ -115,7 +115,7 @@
 	}
 	.sub {
 		margin: 0 0 10px;
-		color: var(--text-3);
+		color: var(--dim);
 		line-height: 1.5;
 	}
 	.sub:last-child {
@@ -130,10 +130,10 @@
 		overflow: auto;
 		margin: 4px 0 12px;
 		padding: 10px 12px;
-		border-radius: 9px;
+		border-radius: var(--r-md);
 		border: 1px solid var(--line);
 		background: rgb(0 0 0 / 0.25);
-		color: var(--text-2);
+		color: var(--mute);
 		font: inherit;
 		font-size: var(--text-sm);
 		line-height: 1.5;
@@ -142,14 +142,14 @@
 	.bar {
 		height: 6px;
 		margin: 10px 0 8px;
-		border-radius: 999px;
-		background: rgb(255 255 255 / 0.1);
+		border-radius: 2px;
+		background: var(--raise-2);
 		overflow: hidden;
 	}
 	.fill {
 		height: 100%;
 		border-radius: inherit;
-		background: var(--gleam);
+		background: var(--accent);
 		transition: width 200ms linear;
 	}
 	.fill.unknown {

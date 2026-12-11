@@ -1,108 +1,69 @@
 @import 'tailwindcss';
 
 /*
- * Gleam design tokens. Every colour, radius, size and duration the UI uses
- * lives here; components reference these custom properties only.
+ * Gleam design tokens. Flat dusk-violet surfaces, one solid amber accent,
+ * the Windows system font and small square corners. Components reference
+ * these custom properties only.
  */
 :root {
 	color-scheme: dark;
 
-	/* Surfaces: dusk navy, lifted toward violet as they rise. */
-	--bg-0: #080b18;
-	--bg-1: #0d1226;
-	--bg-2: #141a33;
-	--bg-3: #1c2242;
-	--bg-4: #262c52;
-	--glass: rgb(11 14 30 / 0.72);
-	--glass-strong: rgb(11 14 30 / 0.88);
-	--line: rgb(196 186 255 / 0.09);
-	--line-strong: rgb(196 186 255 / 0.18);
-
-	/* Brand */
-	--dusk-1: #2b1b4f;
-	--dusk-2: #0d1326;
-	--violet: #8f7dff;
-	--violet-soft: #b8acff;
-	--gleam-1: #ffd27a;
-	--gleam-2: #ff8a5c;
-	--gleam: linear-gradient(135deg, var(--gleam-1), var(--gleam-2));
-	--accent: #ffb070;
-	--accent-ink: #2a1206;
-	--accent-wash: rgb(255 176 112 / 0.13);
-	--accent-wash-strong: rgb(255 176 112 / 0.22);
-	--accent-text: #ffd5ad;
+	/* Surfaces, darkest to lightest */
+	--bg: #110f1e;
+	--art-bg: #0b0a15;
+	--panel: #17142c;
+	--raise: #1f1b3a;
+	--raise-2: #29244a;
+	--line: #2a264d;
+	--line-2: #3a3566;
+	--overlay: rgb(17 15 30 / 0.92);
 
 	/* Text */
-	--text-1: #f3f0fb;
-	--text-2: #bdb8d4;
-	--text-3: #8d88a8;
-	--text-on-art: #fffaf2;
+	--text: #f0ebfa;
+	--mute: #a69fc6;
+	--dim: #8a83b0;
 
-	/* Status */
-	--danger: #ff7480;
-	--danger-wash: rgb(255 116 128 / 0.14);
+	/* Accent and status */
+	--accent: #ffb454;
+	--accent-hover: #ffc36f;
+	--accent-ink: #291a04;
 	--ok: #7fdcb0;
-	--running: #7fdcb0;
-
-	/* Source tints for the small list marks */
-	--src-steam: #8fb4ff;
-	--src-epic: #d6d3e6;
-	--src-battlenet: #6fc8ff;
-	--src-riot: #ff8d8d;
-	--src-ubisoft: #7ad0ff;
-	--src-gog: #c98bff;
-	--src-rockstar: #ffc15c;
-	--src-xbox: #8fe08a;
-	--src-standalone: #c9a6ff;
-	--update: #ffcf70;
+	--ok-ink: #06251a;
+	--danger: #ff7480;
+	--danger-ink: #2a0509;
 
 	/* Focus */
-	--focus: #ffd27a;
-	--focus-ring: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--focus);
+	--focus: #ffb454;
 
 	/* Type */
-	--font-ui: 'Onest Variable', ui-sans-serif, system-ui, sans-serif;
-	--font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
-	--font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-	--text-xs: 11.5px;
-	--text-sm: 12.5px;
-	--text-md: 13.5px;
+	--font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+	--font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+	--font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+	--text-xs: 11px;
+	--text-sm: 12px;
+	--text-md: 13px;
 	--text-lg: 15px;
 
-	/* Space */
-	--sp-1: 4px;
-	--sp-2: 8px;
-	--sp-3: 12px;
-	--sp-4: 16px;
-	--sp-5: 24px;
-	--sp-6: 32px;
-	--sp-7: 48px;
-
 	/* Shape */
-	--r-sm: 6px;
-	--r-md: 9px;
-	--r-lg: 14px;
-	--r-pill: 999px;
+	--r-sm: 4px;
+	--r-md: 5px;
+	--r-lg: 6px;
 
 	/* Layout */
 	--titlebar-h: 44px;
-	--sidebar-w: 248px;
-	--row-h: 36px;
 
 	/* Motion */
 	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-	--dur-fast: 120ms;
-	--dur-med: 220ms;
-	--dur-slow: 520ms;
+	--dur-fast: 110ms;
+	--dur-med: 180ms;
 
-	--shadow-pop: 0 18px 50px -12px rgb(0 0 0 / 0.7), 0 0 0 1px var(--line-strong);
+	--shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
 }
 
 @media (prefers-reduced-motion: reduce) {
 	:root {
 		--dur-fast: 0ms;
 		--dur-med: 0ms;
-		--dur-slow: 0ms;
 	}
 	*,
 	*::before,
@@ -118,11 +79,11 @@ body {
 	height: 100%;
 	margin: 0;
 	overflow: hidden;
-	background: var(--bg-0);
-	color: var(--text-1);
+	background: var(--bg);
+	color: var(--text);
 	font-family: var(--font-ui);
 	font-size: var(--text-md);
-	line-height: 1.45;
+	line-height: 1.35;
 	-webkit-font-smoothing: antialiased;
 	/* Desktop app: chrome text is not selectable; paths opt back in. */
 	user-select: none;
@@ -154,8 +115,8 @@ textarea {
 }
 
 :focus-visible {
-	outline: none;
-	box-shadow: var(--focus-ring);
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 .sr-only {
@@ -180,7 +141,16 @@ textarea {
 /* Thin, quiet scrollbars */
 * {
 	scrollbar-width: thin;
-	scrollbar-color: rgb(196 186 255 / 0.18) transparent;
+	scrollbar-color: var(--line-2) transparent;
+}
+
+/* Section labels (RECENT, TIME PLAYED…) */
+.label-caps {
+	font-size: var(--text-xs);
+	font-weight: 700;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	color: var(--mute);
 }
 
 /* Shared buttons */
@@ -188,75 +158,120 @@ textarea {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: var(--sp-2);
-	height: 34px;
-	padding: 0 var(--sp-4);
+	gap: 7px;
+	height: 30px;
+	padding: 0 12px;
 	border-radius: var(--r-md);
-	border: 1px solid var(--line-strong);
-	background: var(--bg-3);
-	color: var(--text-1);
+	border: 1px solid var(--line-2);
+	background: var(--raise);
+	color: var(--text);
 	font-size: var(--text-md);
-	font-weight: 500;
+	font-weight: 600;
 	white-space: nowrap;
 	transition:
 		background var(--dur-fast),
 		border-color var(--dur-fast),
-		opacity var(--dur-fast);
+		color var(--dur-fast);
 }
 .btn:hover:not(:disabled) {
-	background: var(--bg-4);
+	background: var(--raise-2);
 }
 .btn:disabled {
 	opacity: 0.5;
 }
 .btn-primary {
-	background: var(--gleam);
-	border-color: transparent;
+	background: var(--accent);
+	border-color: var(--accent);
 	color: var(--accent-ink);
-	font-weight: 600;
 }
 .btn-primary:hover:not(:disabled) {
-	background: var(--gleam);
-	filter: brightness(1.07);
+	background: var(--accent-hover);
+	border-color: var(--accent-hover);
 }
 .btn-danger {
 	background: var(--danger);
-	border-color: transparent;
-	color: #2a0509;
-	font-weight: 600;
+	border-color: var(--danger);
+	color: var(--danger-ink);
 }
 .btn-danger:hover:not(:disabled) {
-	background: var(--danger);
-	filter: brightness(1.08);
+	background: #ff8b95;
+	border-color: #ff8b95;
 }
 .btn-ghost {
 	background: transparent;
 	border-color: transparent;
+	color: var(--mute);
 }
 .btn-ghost:hover:not(:disabled) {
-	background: rgb(255 255 255 / 0.06);
+	background: var(--raise);
+	color: var(--text);
 }
 .icon-btn {
 	display: inline-grid;
 	place-items: center;
-	width: 32px;
-	height: 32px;
+	width: 30px;
+	height: 30px;
 	border-radius: var(--r-md);
 	border: 0;
 	background: transparent;
-	color: var(--text-2);
+	color: var(--mute);
 	transition:
 		background var(--dur-fast),
 		color var(--dur-fast);
 }
-.icon-btn:hover {
-	background: rgb(255 255 255 / 0.07);
-	color: var(--text-1);
+.icon-btn:hover:not(:disabled) {
+	background: var(--raise);
+	color: var(--text);
 }
 .icon-btn[aria-pressed='true'],
 .icon-btn[aria-expanded='true'] {
-	background: rgb(255 255 255 / 0.1);
-	color: var(--text-1);
+	background: var(--raise);
+	color: var(--text);
+}
+.icon-btn:disabled {
+	opacity: 0.45;
+}
+
+/* A text button that reads as a link */
+.link-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--accent);
+	text-align: left;
+	border-radius: 2px;
+}
+.link-btn:hover:not(:disabled) {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.link-btn:disabled {
+	color: var(--dim);
+}
+
+/* Checkbox look shared by the add-games lists */
+.check-box {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	border-radius: 3px;
+	border: 1.5px solid var(--dim);
+	color: transparent;
+}
+input:checked + .check-box {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--accent-ink);
+}
+input:focus-visible + .check-box {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 @keyframes spin {
@@ -266,16 +281,4 @@ textarea {
 }
 .spin {
 	animation: spin 0.9s linear infinite;
-}
-
-@keyframes pulse-dot {
-	0%,
-	100% {
-		opacity: 1;
-		transform: scale(1);
-	}
-	50% {
-		opacity: 0.45;
-		transform: scale(0.8);
-	}
 }

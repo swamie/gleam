@@ -22,6 +22,7 @@ pub mod epic_playtime;
 mod imaging;
 pub mod launch;
 pub mod monitor;
+mod official_art;
 pub mod procs;
 pub mod steam_switch;
 mod net;

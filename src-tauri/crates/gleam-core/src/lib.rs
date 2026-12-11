@@ -167,6 +167,14 @@ pub struct ArtHints {
     pub icon: Option<PathBuf>,
     /// Steam app id, when known; lets the resolver use Steam's public CDN.
     pub steam_app_id: Option<u32>,
+    /// Official splash-art URL that the launcher's own files point to
+    /// (e.g. Epic's local catalogue cache).
+    pub hero_url: Option<String>,
+    /// Official cover-art URL from the same kind of source.
+    pub cover_url: Option<String>,
+    /// Microsoft Store product id (Xbox games); lets the resolver ask the
+    /// Store's public catalogue for artwork.
+    pub store_id: Option<String>,
 }
 
 /// A game found by a scanner, not yet in the library.
@@ -230,6 +238,8 @@ pub struct Game {
     pub cover_art: Option<String>,
     pub icon: Option<String>,
     pub has_custom_art: bool,
+    /// True when `cover_art` is an image the user chose.
+    pub has_custom_cover: bool,
     pub playtime_secs: u64,
     /// Unix timestamp in seconds.
     pub last_played: Option<i64>,

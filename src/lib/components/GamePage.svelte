@@ -1,393 +1,252 @@
 <!--
-  The selected game's page. The splash art itself is drawn by Backdrop behind
-  this; the page lays the title low on the art, then the actions and details.
+  A game's page: name and tabs on top; the Play tab fills the rest with the
+  splash art and puts the play bar along the bottom. Used full-window from
+  the grid (with a back link) and as the right-hand pane in list view.
 -->
 <script lang="ts">
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import Square from '@lucide/svelte/icons/square';
-	import { accounts, accountLabel } from '$lib/state/accounts.svelte';
-	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import type { Game } from '$lib/types';
 	import { SOURCE_NAMES } from '$lib/types';
-	import { library } from '$lib/state/library.svelte';
-	import { ui } from '$lib/state/ui.svelte';
-	import { fileName, formatDate, formatLastPlayed, formatPlaytime } from '$lib/format';
-	import { openFolder, openGameMenuAt } from '$lib/actions';
-	import PlayButton from './PlayButton.svelte';
-	import SourceMark from './SourceMark.svelte';
+	import { accounts, accountLabel } from '$lib/state/accounts.svelte';
+	import { ui, type PageTab } from '$lib/state/ui.svelte';
+	import Splash from './Splash.svelte';
+	import PlayBar from './PlayBar.svelte';
+	import GameDetails from './GameDetails.svelte';
+	import GameArtwork from './GameArtwork.svelte';
+	import GameManage from './GameManage.svelte';
 
-	let { game }: { game: Game } = $props();
+	let { game, onback }: { game: Game; onback?: () => void } = $props();
 
-	let moreBtn = $state<HTMLButtonElement | null>(null);
-	const moreOpen = $derived(ui.menu !== null && ui.menu.opener === moreBtn);
+	const uid = $props.id();
 	const sourceName = $derived(SOURCE_NAMES[game.source]);
-	const stopping = $derived(library.stopping.has(game.id));
-	const account = $derived(accounts.find(game.accountId));
-	const wrongAccount = $derived(
-		game.source === 'steam' && !!account && !!accounts.active && accounts.active.id !== account.id
-	);
 
-	const lastPlayedFull = $derived(
-		game.lastPlayed ? new Date(game.lastPlayed * 1000).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }) : undefined
-	);
+	const TABS: Array<{ id: PageTab; label: string }> = [
+		{ id: 'play', label: 'Play' },
+		{ id: 'details', label: 'Details' },
+		{ id: 'artwork', label: 'Artwork' },
+		{ id: 'manage', label: 'Manage' }
+	];
+	const tab = $derived(ui.pageTab);
 
-	function showSource() {
-		library.showOnly(game.source);
-		ui.filterOpen = true;
+	function onTabKey(e: KeyboardEvent) {
+		const i = TABS.findIndex((t) => t.id === tab);
+		let next = i;
+		if (e.key === 'ArrowRight') next = (i + 1) % TABS.length;
+		else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length;
+		else if (e.key === 'Home') next = 0;
+		else if (e.key === 'End') next = TABS.length - 1;
+		else return;
+		e.preventDefault();
+		ui.pageTab = TABS[next].id;
+		document.getElementById(`${uid}-tab-${TABS[next].id}`)?.focus();
 	}
 
-	function toggleMore() {
-		if (!moreBtn) return;
-		if (moreOpen) ui.closeMenu(true);
-		else openGameMenuAt(game, moreBtn);
-	}
+	/** At most one notice: wrong account, then update, then Riot. */
+	const notice = $derived.by((): { title: string; text: string } | null => {
+		const account = accounts.find(game.accountId);
+		const active = accounts.active;
+		if (game.source === 'steam' && account && active && active.id !== account.id) {
+			return {
+				title: 'Different Steam account',
+				text: `Steam is signed in as ${accountLabel(active)}, but ${game.name} is on ${accountLabel(account)}.`
+			};
+		}
+		if (game.updateState === 'available') {
+			return { title: 'Update required', text: `Update ${game.name} before you play.` };
+		}
+		if (game.updateState === 'updating') {
+			return { title: 'Updating', text: `${sourceName} is updating ${game.name}. Play appears here when it’s done.` };
+		}
+		if (game.source === 'riot') {
+			return { title: 'Starts in the Riot Client', text: 'The Riot Client opens on this game: press Play there.' };
+		}
+		return null;
+	});
 </script>
 
-<section class="page" aria-labelledby="game-title">
-	<div class="scroller">
-		<div class="hero">
-			<div class="headline">
-				<p class="eyebrow">
-					<SourceMark source={game.source} labelled />
-					{#if game.running}
-						<span class="sep" aria-hidden="true">·</span><span class="running">Running now</span>
-					{:else if game.updateState === 'available'}
-						<span class="sep" aria-hidden="true">·</span><span class="update">Update required</span>
-					{:else if game.updateState === 'updating'}
-						<span class="sep" aria-hidden="true">·</span><span class="update">Updating</span>
-					{/if}
-				</p>
-				<h1 id="game-title" title={game.name}>{game.name}</h1>
-				<div class="actions">
-					<PlayButton {game} />
-					{#if game.running}
-						<button
-							type="button"
-							class="more stop"
-							disabled={stopping}
-							onclick={() => ui.openDialog({ kind: 'stop', game })}
-						>
-							<Square size={14} fill="currentColor" aria-hidden="true" />{stopping ? 'Closing…' : 'Stop'}
-						</button>
-					{/if}
-					<button
-						bind:this={moreBtn}
-						type="button"
-						class="more"
-						aria-haspopup="menu"
-						aria-expanded={moreOpen}
-						onclick={toggleMore}
-					>
-						<Ellipsis size={17} aria-hidden="true" />More
-					</button>
-				</div>
-			</div>
+<section class="page" aria-labelledby="{uid}-name">
+	<header class="head">
+		<div class="top">
+			{#if onback}
+				<button type="button" class="back" onclick={onback} title="Back to the library (Esc)">
+					<ChevronLeft size={15} strokeWidth={2.4} aria-hidden="true" />Library
+				</button>
+			{/if}
+			<h1 id="{uid}-name" class="name truncate" title={game.name}>{game.name}</h1>
+			<span class="src">{sourceName}</span>
+			{#if game.running}<span class="running">Running</span>{/if}
 		</div>
+		<div class="tabs" role="tablist" aria-label="Game page" tabindex="-1" onkeydown={onTabKey}>
+			{#each TABS as t (t.id)}
+				<button
+					type="button"
+					role="tab"
+					id="{uid}-tab-{t.id}"
+					aria-selected={tab === t.id}
+					aria-controls="{uid}-panel"
+					tabindex={tab === t.id ? 0 : -1}
+					onclick={() => (ui.pageTab = t.id)}
+				>
+					{t.label}
+				</button>
+			{/each}
+		</div>
+	</header>
 
-		<div class="info">
-			<section class="details" aria-labelledby="details-h">
-				<h2 id="details-h">Details</h2>
-				<dl>
-					<dt>Time played</dt>
-					<dd class:muted={game.playtimeSecs <= 0}>{formatPlaytime(game.playtimeSecs)}</dd>
-
-					<dt>Last played</dt>
-					<dd class:muted={game.lastPlayed == null} title={lastPlayedFull}>
-						{formatLastPlayed(game.lastPlayed, library.now)}
-					</dd>
-
-					<dt>Library</dt>
-					<dd>
-						<button type="button" class="link" title="Show only {sourceName} games" onclick={showSource}>
-							{sourceName}
-						</button>
-					</dd>
-
-					{#if game.updateState !== 'unknown'}
-						<dt>Status</dt>
-						<dd>
-							{#if game.updateState === 'current'}
-								Up to date
-							{:else if game.updateState === 'updating'}
-								<span class="update">Updating in {sourceName}</span>
-							{:else}
-								<span class="update" title="{sourceName} updates it before it starts">Update required</span>
-							{/if}
-						</dd>
-					{/if}
-
-					{#if game.source === 'steam' && (game.accountId || accounts.steam.length > 1)}
-						<dt>Account</dt>
-						<dd>
-							<button
-								type="button"
-								class="link"
-								class:warn={wrongAccount}
-								title={wrongAccount
-									? 'Steam is signed in to a different account. Click to change which account this game uses.'
-									: 'Change which Steam account this game uses'}
-								onclick={() => ui.openDialog({ kind: 'pickAccount', game })}
-							>
-								<span class="truncate">
-									{account ? accountLabel(account) : game.accountId ? 'Another account (shared or not on this PC)' : 'Not set'}
-								</span>
-							</button>
-						</dd>
-					{/if}
-
-					<dt>Install location</dt>
-					<dd>
-						{#if game.installDir}
-							<button
-								type="button"
-								class="link path"
-								title="Open {game.installDir}"
-								onclick={() => openFolder(game)}
-							>
-								<FolderOpen size={14} aria-hidden="true" />
-								<span class="truncate">{game.installDir}</span>
-							</button>
-						{:else}
-							<span class="muted">Unknown</span>
-						{/if}
-					</dd>
-
-					<dt>Executable</dt>
-					<dd>
-						{#if game.exePath}
-							<span class="truncate selectable block" title={game.exePath}>{fileName(game.exePath)}</span>
-						{:else if game.launch.kind === 'url'}
-							<span class="muted">Managed by {sourceName}</span>
-						{:else}
-							<span class="muted">Unknown</span>
-						{/if}
-					</dd>
-
-					<dt>Added</dt>
-					<dd>{formatDate(game.addedAt, library.now)}</dd>
-				</dl>
-			</section>
-
-			<section class="launch" aria-labelledby="launch-h">
-				<h2 id="launch-h">How it launches</h2>
-				{#if game.launch.kind === 'url'}
-					<p>Gleam asks {sourceName} to start the game, so {sourceName} handles updates and sign-in first.</p>
-					<code class="selectable" title={game.launch.url}>{game.launch.url}</code>
-				{:else}
-					<p>
-						{#if game.source === 'standalone'}
-							Gleam starts the executable directly, from its own folder.
-						{:else}
-							Gleam starts the game through {sourceName}.
-						{/if}
-					</p>
-					<code class="selectable" title={game.launch.path}
-						>{game.launch.path}{game.launch.args.length ? ' ' + game.launch.args.join(' ') : ''}</code
-					>
+	<div class="panel" class:play={tab === 'play'} role="tabpanel" id="{uid}-panel" aria-labelledby="{uid}-tab-{tab}">
+		{#if tab === 'play'}
+			<div class="art">
+				<Splash {game} />
+				{#if notice}
+					<aside class="note" aria-label="Notice">
+						<b>{notice.title}</b>
+						<span>{notice.text}</span>
+					</aside>
 				{/if}
-				<p class="uninstall">
-					{#if !game.uninstall}
-						No uninstaller is known for this game.
-					{:else if game.uninstall.kind === 'url'}
-						Uninstalling goes through {sourceName}.
-					{:else}
-						Uninstalling runs the game’s own uninstaller.
-					{/if}
-				</p>
-			</section>
-		</div>
+			</div>
+			<PlayBar {game} />
+		{:else}
+			<div class="scroll">
+				{#if tab === 'details'}
+					<GameDetails {game} />
+				{:else if tab === 'artwork'}
+					<GameArtwork {game} />
+				{:else}
+					<GameManage {game} />
+				{/if}
+			</div>
+		{/if}
 	</div>
 </section>
 
 <style>
 	.page {
-		position: relative;
-		z-index: 1;
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
 		display: flex;
-	}
-	.scroller {
-		flex: 1;
-		min-width: 0;
-		display: flex;
 		flex-direction: column;
-		overflow-y: auto;
-		overflow-x: hidden;
+		background: var(--bg);
+		container-type: inline-size;
 	}
-	.hero {
-		flex: 1 0 auto;
-		min-height: 210px;
-		display: flex;
-		align-items: flex-end;
-		padding: 0 clamp(28px, 4vw, 64px) 26px;
+	.head {
+		flex: none;
+		padding: 12px 22px 0;
+		background: var(--panel);
+		border-bottom: 1px solid var(--line);
 	}
-	.headline {
-		max-width: min(820px, 100%);
-		min-width: 0;
-		animation: rise var(--dur-slow) var(--ease-out);
-	}
-	@keyframes rise {
-		from {
-			opacity: 0;
-			transform: translateY(10px);
-		}
-	}
-	.eyebrow {
+	.top {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		margin: 0 0 8px;
-		color: var(--text-2);
-		font-size: var(--text-sm);
-		text-shadow: 0 1px 8px rgb(0 0 0 / 0.6);
+		gap: 12px;
+		min-width: 0;
+		height: 22px;
+	}
+	.back {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		margin-left: -6px;
+		padding: 2px 8px 2px 4px;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--mute);
+		font-weight: 600;
+	}
+	.back:hover {
+		background: var(--raise);
+		color: var(--text);
+	}
+	.name {
+		margin: 0;
+		font-size: 12px;
+		font-weight: 800;
+		letter-spacing: 0.09em;
+		text-transform: uppercase;
+	}
+	.src {
+		flex: none;
+		color: var(--dim);
+		font-weight: 600;
 	}
 	.running {
-		color: var(--running);
+		flex: none;
+		color: var(--ok);
 		font-weight: 600;
 	}
-	.sep {
-		color: var(--text-3);
-	}
-	.update {
-		color: var(--update);
-		font-weight: 600;
-	}
-	.link.warn {
-		color: var(--update);
-	}
-	.more.stop {
-		color: var(--danger);
-		border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-	}
-	.more.stop:disabled {
-		opacity: 0.6;
-	}
-	h1 {
-		margin: 0;
-		font-family: var(--font-display);
-		font-size: clamp(34px, 4.4vw, 68px);
-		font-weight: 620;
-		font-variation-settings: 'SOFT' 60;
-		line-height: 1.02;
-		letter-spacing: -0.02em;
-		color: var(--text-on-art);
-		text-shadow:
-			0 2px 24px rgb(0 0 0 / 0.55),
-			0 1px 2px rgb(0 0 0 / 0.4);
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-		overflow-wrap: anywhere;
-		padding-bottom: 0.08em;
-	}
-	.actions {
+	.tabs {
 		display: flex;
-		align-items: center;
-		gap: 10px;
-		margin-top: 22px;
+		gap: 26px;
+		margin-top: 8px;
 	}
-	.more {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		height: 46px;
-		padding: 0 20px;
-		border-radius: 11px;
-		border: 1px solid rgb(255 255 255 / 0.14);
-		background: rgb(10 13 28 / 0.62);
-		backdrop-filter: blur(14px);
-		color: var(--text-1);
-		font-size: 15px;
-		font-weight: 550;
-		transition: background var(--dur-fast);
-	}
-	.more:hover,
-	.more[aria-expanded='true'] {
-		background: rgb(30 34 66 / 0.8);
-	}
-
-	.info {
-		flex: none;
-		display: grid;
-		grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
-		gap: 20px clamp(28px, 4vw, 64px);
-		padding: 22px clamp(28px, 4vw, 64px) 32px;
-		border-top: 1px solid var(--line);
-	}
-	h2 {
-		margin: 0 0 12px;
-		color: var(--text-3);
-		font-size: var(--text-xs);
-		font-weight: 650;
-		text-transform: uppercase;
-		letter-spacing: 0.1em;
-	}
-	dl {
-		display: grid;
-		grid-template-columns: 112px minmax(0, 1fr);
-		gap: 9px 14px;
-		margin: 0;
-	}
-	dt {
-		color: var(--text-3);
-	}
-	dd {
-		margin: 0;
-		min-width: 0;
-		color: var(--text-1);
-		font-variant-numeric: tabular-nums;
-	}
-	.muted {
-		color: var(--text-3);
-	}
-	.block {
-		display: block;
-	}
-	.link {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		max-width: 100%;
-		padding: 0;
+	[role='tab'] {
+		padding: 6px 0 10px;
 		border: 0;
+		border-bottom: 3px solid transparent;
 		background: transparent;
-		color: var(--accent-text);
-		text-align: left;
-		border-radius: 3px;
+		color: var(--mute);
+		font-size: var(--text-lg);
+		font-weight: 600;
+		transition: color var(--dur-fast);
 	}
-	.link:hover {
-		text-decoration: underline;
-		text-underline-offset: 3px;
+	[role='tab']:hover {
+		color: var(--text);
 	}
-	.link :global(svg) {
-		flex: none;
+	[role='tab'][aria-selected='true'] {
+		color: var(--text);
+		border-bottom-color: var(--accent);
 	}
-	.launch p {
-		margin: 0 0 10px;
-		color: var(--text-2);
-		max-width: 60ch;
+	[role='tab']:focus-visible {
+		outline-offset: 0;
 	}
-	.launch code {
-		display: block;
-		max-width: 100%;
-		padding: 8px 10px;
-		border-radius: var(--r-sm);
-		background: rgb(0 0 0 / 0.32);
-		border: 1px solid var(--line);
-		color: var(--text-2);
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
+	.panel {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.panel:focus-visible {
+		outline-offset: -2px;
+	}
+	.art {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		background: var(--art-bg);
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
-	.launch .uninstall {
-		margin-top: 12px;
-		color: var(--text-3);
-		font-size: var(--text-sm);
+	.art::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0 0;
+		height: 90px;
+		background: linear-gradient(to top, rgb(11 10 21 / 0.75), transparent);
+		pointer-events: none;
+	}
+	.note {
+		position: absolute;
+		z-index: 2;
+		right: 0;
+		top: 18px;
+		max-width: min(330px, 70%);
+		padding: 14px 18px;
+		background: var(--overlay);
+		border-left: 3px solid var(--accent);
+	}
+	.note b {
+		display: block;
+		margin-bottom: 2px;
+		font-size: var(--text-lg);
+		font-weight: 650;
+	}
+	.note span {
+		color: var(--mute);
+	}
+	.scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
 	}
 </style>

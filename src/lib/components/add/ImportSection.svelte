@@ -10,7 +10,6 @@
 	import { library } from '$lib/state/library.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 	import { errorText, plural } from '$lib/format';
-	import SourceMark from '../SourceMark.svelte';
 
 	let { onclose }: { onclose: () => void } = $props();
 
@@ -63,7 +62,6 @@
 	<ul class="list" aria-label="Import results">
 		{#each results as r (r.source)}
 			<li class="row">
-				<span aria-hidden="true"><SourceMark source={r.source} /></span>
 				<span class="name">{SOURCE_NAMES[r.source]}</span>
 				{#if r.error}
 					<span class="result error"><CircleAlert size={14} aria-hidden="true" />{r.error}</span>
@@ -81,10 +79,7 @@
 		<button type="button" class="btn btn-primary" onclick={onclose}>Done</button>
 	</div>
 {:else}
-	<p class="intro">
-		Gleam reads each launcher’s list of installed games and adds them to your library, including the playtime the
-		launcher already knows about where available.
-	</p>
+	<p class="intro">Adds every installed game the chosen launchers know about, with the playtime they have on record.</p>
 	{#if detectError}
 		<p class="result error"><CircleAlert size={14} aria-hidden="true" />Couldn’t check for launchers: {detectError}</p>
 	{/if}
@@ -98,8 +93,7 @@
 					disabled={!s.installed}
 					onchange={(e) => (e.currentTarget.checked ? chosen.add(s.source) : chosen.delete(s.source))}
 				/>
-				<span class="box" aria-hidden="true"><Check size={13} strokeWidth={3} /></span>
-				<span aria-hidden="true"><SourceMark source={s.source} /></span>
+				<span class="check-box" aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
 				<span class="name-col">
 					<span class="name">{SOURCE_NAMES[s.source]}</span>
 					{#if s.detail}
@@ -108,7 +102,7 @@
 						<span class="detail truncate" title={s.clientPath}>{s.clientPath}</span>
 					{/if}
 				</span>
-				<span class="pill" class:yes={s.installed}>{s.installed ? 'Installed' : 'Not installed'}</span>
+				<span class="state" class:yes={s.installed}>{s.installed ? 'Installed' : 'Not installed'}</span>
 			</label>
 		{/each}
 	</fieldset>
@@ -134,12 +128,12 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		color: var(--text-2);
+		color: var(--mute);
 		margin: 24px 0;
 	}
 	.intro {
 		margin: 0 0 12px;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	.lead {
 		margin: 0 0 12px;
@@ -174,24 +168,6 @@
 		width: 1px;
 		height: 1px;
 	}
-	.box {
-		display: grid;
-		place-items: center;
-		flex: none;
-		width: 18px;
-		height: 18px;
-		border-radius: 5px;
-		border: 1.5px solid var(--text-3);
-		color: transparent;
-	}
-	.check input:checked + .box {
-		background: var(--gleam);
-		border-color: transparent;
-		color: var(--accent-ink);
-	}
-	.check input:focus-visible + .box {
-		box-shadow: var(--focus-ring);
-	}
 	.off {
 		opacity: 0.55;
 	}
@@ -210,33 +186,28 @@
 	}
 	.detail {
 		font-size: var(--text-xs);
-		color: var(--text-3);
+		color: var(--dim);
 	}
-	.pill {
+	.state {
 		flex: none;
-		padding: 2px 9px;
-		border-radius: var(--r-pill);
-		font-size: var(--text-xs);
-		font-weight: 600;
-		color: var(--text-3);
-		background: rgb(255 255 255 / 0.05);
+		font-size: var(--text-sm);
+		color: var(--dim);
 	}
-	.pill.yes {
+	.state.yes {
 		color: var(--ok);
-		background: rgb(127 220 176 / 0.1);
 	}
 	.result {
 		flex: 1;
 		min-width: 0;
-		color: var(--text-2);
+		color: var(--mute);
 		font-size: var(--text-sm);
 	}
 	.result strong {
 		font-weight: 600;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	.result strong.new {
-		color: var(--accent-text);
+		color: var(--accent);
 	}
 	.result.error {
 		display: flex;
@@ -251,7 +222,7 @@
 	.actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--sp-2);
+		gap: 8px;
 		margin-top: 16px;
 	}
 </style>

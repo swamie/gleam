@@ -55,26 +55,26 @@
 	label {
 		display: block;
 		margin-bottom: 6px;
-		color: var(--text-2);
+		color: var(--mute);
 		font-size: var(--text-sm);
 	}
 	input {
 		width: 100%;
-		height: 38px;
+		height: 34px;
 		padding: 0 12px;
 		border-radius: var(--r-md);
-		border: 1px solid var(--line-strong);
-		background: var(--bg-0);
-		color: var(--text-1);
-		font-size: var(--text-lg);
+		border: 1px solid var(--line-2);
+		background: var(--bg);
+		color: var(--text);
+		font-size: var(--text-md);
 	}
 	input:focus-visible {
 		border-color: var(--focus);
-		box-shadow: 0 0 0 3px rgb(255 210 122 / 0.2);
+		outline: none;
 	}
 	.note {
 		margin: 10px 0 0;
 		font-size: var(--text-sm);
-		color: var(--text-3);
+		color: var(--dim);
 	}
 </style>

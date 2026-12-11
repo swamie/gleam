@@ -81,9 +81,66 @@ pub fn client_exe() -> Option<PathBuf> {
     from_handler.into_iter().chain(wellknown).find(|p| p.is_file())
 }
 
+/// Official artwork links for one catalogue entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CatalogArt {
+    /// Portrait box art (`DieselGameBoxTall`).
+    pub cover_url: Option<String>,
+    /// Wide key art (`DieselGameBox`).
+    pub hero_url: Option<String>,
+}
+
+/// Reads the launcher's own catalogue cache (`Data\Catalog\catcache.bin`,
+/// base64-encoded JSON) and returns the artwork links it holds, keyed by
+/// lower-cased app name and by `namespace:catalog item id`. Read-only: the
+/// links are only collected here; nothing is downloaded.
+pub fn parse_catalog_cache(bytes: &[u8]) -> std::collections::HashMap<String, CatalogArt> {
+    use base64::Engine;
+    let mut out = std::collections::HashMap::new();
+    let text: Vec<u8> = bytes.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
+    let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(text) else { return out };
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_slice::<serde_json::Value>(&decoded) else { return out };
+    for item in &items {
+        let mut art = CatalogArt::default();
+        for image in item.get("keyImages").and_then(|v| v.as_array()).into_iter().flatten() {
+            let (Some(kind), Some(url)) = (image.get("type").and_then(|v| v.as_str()), image.get("url").and_then(|v| v.as_str())) else {
+                continue;
+            };
+            if !url.starts_with("https://") {
+                continue;
+            }
+            match kind {
+                "DieselGameBoxTall" => art.cover_url = Some(url.to_string()),
+                "DieselGameBox" => art.hero_url = Some(url.to_string()),
+                _ => {}
+            }
+        }
+        if art == CatalogArt::default() {
+            continue;
+        }
+        let str_of = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+        let (namespace, id) = (str_of("namespace"), str_of("id"));
+        if !namespace.is_empty() && !id.is_empty() {
+            out.insert(format!("{namespace}:{id}"), art.clone());
+        }
+        for release in item.get("releaseInfo").and_then(|v| v.as_array()).into_iter().flatten() {
+            if let Some(app) = release.get("appId").and_then(|v| v.as_str()).filter(|a| !a.is_empty()) {
+                out.entry(app.to_ascii_lowercase()).or_insert_with(|| art.clone());
+            }
+        }
+    }
+    out
+}
+
 /// Every game manifest in `manifests_dir`; broken files are skipped.
 pub fn scan_manifests(manifests_dir: &Path) -> Vec<DetectedGame> {
     let mut games = Vec::new();
+    // `<Data>\Catalog\catcache.bin` sits next to `<Data>\Manifests`.
+    let catalog = manifests_dir
+        .parent()
+        .and_then(|data| std::fs::read(data.join("Catalog").join("catcache.bin")).ok())
+        .map(|bytes| parse_catalog_cache(&bytes))
+        .unwrap_or_default();
     let Ok(rd) = std::fs::read_dir(manifests_dir) else { return games };
     let mut files: Vec<PathBuf> = rd
         .flatten()
@@ -107,6 +164,11 @@ pub fn scan_manifests(manifests_dir: &Path) -> Vec<DetectedGame> {
             .map(|rel| install_dir.join(normalize_path(rel)))
             .filter(|p| p.is_file())
             .or_else(|| pick_main_exe_hinted(&install_dir, &[&item.display_name]));
+        let catalog_art = catalog
+            .get(&format!("{}:{}", item.catalog_namespace, item.catalog_item_id).to_ascii_lowercase())
+            .or_else(|| catalog.get(&item.app_name.to_ascii_lowercase()))
+            .cloned()
+            .unwrap_or_default();
         games.push(DetectedGame {
             source: Source::Epic,
             source_id: item.app_name.clone(),
@@ -117,7 +179,7 @@ pub fn scan_manifests(manifests_dir: &Path) -> Vec<DetectedGame> {
             // Epic has no documented URL or CLI that uninstalls a game; the
             // UI disables uninstall when this is None.
             uninstall: None,
-            art: ArtHints::default(),
+            art: ArtHints { hero_url: catalog_art.hero_url, cover_url: catalog_art.cover_url, ..Default::default() },
             imported_playtime_secs: None,
             imported_last_played: None,
             update_state: Default::default(),
@@ -176,5 +238,50 @@ mod tests {
         assert_eq!(games[0].name, "My Game");
         assert_eq!(games[0].exe_path.as_deref(), Some(game.join("Bin").join("Win64").join("Game.exe").as_path()));
         assert!(games[0].uninstall.is_none());
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    use base64::Engine;
+
+    fn cache(json: &str) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD.encode(json).into_bytes()
+    }
+
+    #[test]
+    fn catalogue_cache_yields_cover_and_splash_links() {
+        let bytes = cache(
+            r#"[
+              {"id":"ABC123","namespace":"fn","title":"Game One",
+               "keyImages":[
+                 {"type":"DieselGameBoxTall","url":"https://cdn1.epicgames.com/item/fn/tall.jpg","width":1200,"height":1600},
+                 {"type":"DieselGameBox","url":"https://cdn1.epicgames.com/item/fn/wide.jpg","width":2560,"height":1440},
+                 {"type":"Thumbnail","url":"https://cdn1.epicgames.com/item/fn/thumb.jpg"}],
+               "releaseInfo":[{"appId":"GameOne","platform":["Windows"]}]},
+              {"id":"zzz","namespace":"ns2","title":"Plain HTTP",
+               "keyImages":[{"type":"DieselGameBoxTall","url":"http://insecure.example/tall.jpg"}],
+               "releaseInfo":[{"appId":"Insecure"}]},
+              {"id":"noart","namespace":"ns3","title":"No art","keyImages":[],"releaseInfo":[{"appId":"NoArt"}]}
+            ]"#,
+        );
+        let map = parse_catalog_cache(&bytes);
+        let by_app = map.get("gameone").expect("keyed by lower-cased app name");
+        assert_eq!(by_app.cover_url.as_deref(), Some("https://cdn1.epicgames.com/item/fn/tall.jpg"));
+        assert_eq!(by_app.hero_url.as_deref(), Some("https://cdn1.epicgames.com/item/fn/wide.jpg"));
+        assert_eq!(map.get("fn:abc123"), Some(by_app), "also keyed by namespace:id");
+        // Non-HTTPS links are dropped, and entries without art are not listed.
+        assert!(!map.contains_key("insecure") && !map.contains_key("noart"));
+    }
+
+    #[test]
+    fn a_broken_cache_is_just_empty() {
+        assert!(parse_catalog_cache(b"not base64 !!!").is_empty());
+        assert!(parse_catalog_cache(&cache("{\"not\":\"an array\"}")).is_empty());
+        assert!(parse_catalog_cache(b"").is_empty());
+        // Line-wrapped base64 still decodes.
+        let wrapped: Vec<u8> = cache("[]").chunks(3).flat_map(|c| c.iter().copied().chain(*b"\r\n")).collect();
+        assert!(parse_catalog_cache(&wrapped).is_empty());
     }
 }

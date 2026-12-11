@@ -6,6 +6,7 @@
 	import { ui } from '$lib/state/ui.svelte';
 	import Modal from './Modal.svelte';
 	import FolderList from './FolderList.svelte';
+	import Logo from './Logo.svelte';
 
 	let { onclose }: { onclose: () => void } = $props();
 	const uid = $props.id();
@@ -76,7 +77,7 @@
 	</section>
 
 	<section class="about">
-		<img src="/gleam.svg" alt="" width="28" height="28" />
+		<Logo size={20} />
 		<p><strong>Gleam</strong>{#if version}&nbsp;· version {version}{/if}</p>
 		<button type="button" class="btn btn-ghost updates" onclick={() => ui.openDialog({ kind: 'update' })}>
 			Check for updates
@@ -95,7 +96,7 @@
 	.row {
 		display: flex;
 		align-items: center;
-		gap: var(--sp-4);
+		gap: 16px;
 	}
 	.row + .row {
 		margin-top: 14px;
@@ -110,37 +111,36 @@
 		font-weight: 500;
 	}
 	.desc {
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 	}
 	.switch {
 		position: relative;
 		flex: none;
-		width: 42px;
-		height: 24px;
-		border-radius: var(--r-pill);
-		border: 1px solid var(--line-strong);
-		background: var(--bg-4);
+		width: 40px;
+		height: 22px;
+		border-radius: 11px;
+		border: 1px solid var(--line-2);
+		background: var(--raise-2);
 		transition: background var(--dur-med);
 	}
 	.switch[aria-checked='true'] {
-		background: var(--gleam);
+		background: var(--accent);
 		border-color: transparent;
 	}
 	.knob {
 		position: absolute;
 		top: 2px;
 		left: 2px;
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		border-radius: 50%;
-		background: var(--text-1);
-		box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+		background: var(--text);
 		transition: transform var(--dur-med) var(--ease-out);
 	}
 	.switch[aria-checked='true'] .knob {
 		transform: translateX(18px);
-		background: #fff8ee;
+		background: var(--accent-ink);
 	}
 	.switch[aria-disabled='true'] {
 		opacity: 0.6;
@@ -150,17 +150,15 @@
 		align-items: center;
 		gap: 10px;
 		padding-top: 16px;
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	.about p {
 		margin: 0;
 		flex: 1;
 	}
 	.about strong {
-		color: var(--text-1);
-		font-family: var(--font-display);
-		font-weight: 600;
-		font-size: 15px;
+		color: var(--text);
+		font-weight: 650;
 	}
 	.updates {
 		flex: none;

@@ -63,7 +63,7 @@ export type LaunchOutcome =
 /** Progress of a launch that Gleam is seeing through. */
 export interface LaunchStatus {
 	id: string;
-	state: 'starting' | 'waiting' | 'failed' | 'done';
+	state: 'starting' | 'waiting' | 'failed' | 'done' | 'cancelled';
 	message: string | null;
 }
 
@@ -82,6 +82,12 @@ export interface EpicImport {
 		epicSecs: number;
 		/** How much of that was new to Gleam (0 when Gleam already had more). */
 		addedSecs: number;
+	}>;
+	/** Entries Epic returned that match no game in the library, longest first. */
+	unmatched: Array<{
+		/** Epic's own id for the game. */
+		epicId: string;
+		epicSecs: number;
 	}>;
 }
 
@@ -137,10 +143,13 @@ export interface Game {
 	uninstall: LaunchSpec | null;
 	/** Absolute file path of the splash art (custom art already applied), or null. */
 	heroArt: string | null;
+	/** Absolute file path of the portrait cover (2:3), custom cover already applied, or null. */
 	coverArt: string | null;
 	/** Absolute file path of a small square icon, or null. */
 	icon: string | null;
 	hasCustomArt: boolean;
+	/** True when `coverArt` is an image the user picked rather than one Gleam found. */
+	hasCustomCover: boolean;
 	playtimeSecs: number;
 	/** Unix timestamp in seconds, or null if never played. */
 	lastPlayed: number | null;

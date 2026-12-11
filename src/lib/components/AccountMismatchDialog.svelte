@@ -76,9 +76,8 @@
 
 <style>
 	.copy {
-		color: var(--text-2);
-		font-size: var(--text-lg);
-		line-height: 1.55;
+		color: var(--mute);
+		line-height: 1.5;
 	}
 	.copy p {
 		margin: 0 0 10px;
@@ -87,14 +86,14 @@
 		margin-bottom: 0;
 	}
 	.copy strong {
-		color: var(--text-1);
+		color: var(--text);
 		font-weight: 600;
 	}
 	.link {
 		padding: 0;
 		border: 0;
 		background: none;
-		color: var(--accent, #ffb37a);
+		color: var(--accent);
 		font-size: var(--text-sm);
 		text-decoration: underline;
 		text-underline-offset: 3px;

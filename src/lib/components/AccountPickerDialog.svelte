@@ -75,7 +75,7 @@
 <style>
 	.lead {
 		margin: 0 0 12px;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	.list {
 		display: flex;
@@ -89,7 +89,7 @@
 		align-items: flex-start;
 		gap: 12px;
 		padding: 9px 10px;
-		border-radius: 9px;
+		border-radius: var(--r-md);
 		cursor: pointer;
 	}
 	.option:hover {
@@ -97,7 +97,7 @@
 	}
 	.option input {
 		margin-top: 4px;
-		accent-color: #ffb37a;
+		accent-color: var(--accent);
 	}
 	.text {
 		display: flex;
@@ -111,7 +111,7 @@
 	}
 	.desc,
 	.empty {
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 	}
 	.empty {

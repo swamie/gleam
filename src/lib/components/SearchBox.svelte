@@ -1,7 +1,9 @@
 <!--
-  Collapsible search. The icon expands into an input; Ctrl+F (handled by the
-  page, which bumps ui.searchOpen) opens and focuses it; Esc clears and
-  collapses it. Arrow down / Enter move into the game list.
+  Search: a magnifier button that opens into a field. It filters as you
+  type. Ctrl+K or Ctrl+F (handled by the page, which bumps ui.searchFocus)
+  opens and focuses it; Esc clears it, and Esc on an empty field closes it.
+  Arrow down / Enter move into the games. The field stays open while it
+  holds a query, so an active search is never hidden.
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
@@ -10,63 +12,75 @@
 	import { library } from '$lib/state/library.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 
-	let { focusRequest }: { focusRequest: number } = $props();
+	let { disabled = false }: { disabled?: boolean } = $props();
 
 	let input = $state<HTMLInputElement | null>(null);
-	let toggle = $state<HTMLButtonElement | null>(null);
+	let opened = $state(false);
+	let lastRequest = 0;
 
-	$effect(() => {
-		if (focusRequest > 0) void open();
-	});
+	const shown = $derived(opened || library.query !== '');
 
 	async function open() {
-		ui.searchOpen = true;
+		if (disabled) return;
+		opened = true;
 		await tick();
 		input?.focus();
 		input?.select();
 	}
 
-	async function collapse() {
-		library.query = '';
-		ui.searchOpen = false;
-		await tick();
-		toggle?.focus();
-	}
+	$effect(() => {
+		const req = ui.searchFocus;
+		if (req === lastRequest) return;
+		lastRequest = req;
+		void open();
+	});
 
-	function focusList() {
-		document.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
+	function focusGames() {
+		const target =
+			ui.view === 'grid'
+				? document.querySelector<HTMLElement>('[data-tile][tabindex="0"]')
+				: document.querySelector<HTMLElement>('#game-list [role="option"][tabindex="0"]');
+		target?.focus();
 	}
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			e.stopPropagation();
-			void collapse();
+			if (library.query) library.query = '';
+			else {
+				opened = false;
+				input?.blur();
+			}
 		} else if (e.key === 'ArrowDown' || e.key === 'Enter') {
 			e.preventDefault();
-			focusList();
+			focusGames();
 		}
 	}
 
-	function onblur() {
-		if (library.query.trim() === '') ui.searchOpen = false;
+	function oninput() {
+		// Results show in the library, so typing leaves an open game page.
+		if (ui.pageId) ui.pageId = null;
 	}
 </script>
 
-{#if ui.searchOpen}
+{#if shown}
 	<div class="box" role="search">
-		<Search size={15} aria-hidden="true" />
+		<Search size={14} strokeWidth={2.2} aria-hidden="true" />
 		<input
 			bind:this={input}
 			bind:value={library.query}
 			type="text"
 			placeholder="Search games"
 			aria-label="Search games"
-			aria-controls="game-list"
 			spellcheck="false"
 			autocomplete="off"
+			{disabled}
 			{onkeydown}
-			{onblur}
+			{oninput}
+			onblur={() => {
+				if (!library.query) opened = false;
+			}}
 		/>
 		{#if library.query}
 			<button
@@ -79,20 +93,15 @@
 					input?.focus();
 				}}
 			>
-				<X size={14} aria-hidden="true" />
+				<X size={13} aria-hidden="true" />
 			</button>
+		{:else}
+			<kbd aria-hidden="true">Ctrl K</kbd>
 		{/if}
 	</div>
 {:else}
-	<button
-		bind:this={toggle}
-		type="button"
-		class="icon-btn"
-		aria-label="Search games"
-		title="Search (Ctrl+F)"
-		onclick={open}
-	>
-		<Search size={17} aria-hidden="true" />
+	<button type="button" class="icon-btn" aria-label="Search games" title="Search games (Ctrl+K)" {disabled} onclick={open}>
+		<Search size={16} aria-hidden="true" />
 	</button>
 {/if}
 
@@ -101,25 +110,16 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		width: 240px;
-		height: 32px;
-		padding: 0 6px 0 10px;
+		width: clamp(190px, 25vw, 300px);
+		height: 28px;
+		padding: 0 5px 0 10px;
 		border-radius: var(--r-md);
-		background: rgb(0 0 0 / 0.35);
-		border: 1px solid var(--line-strong);
-		color: var(--text-3);
-		animation: grow var(--dur-med) var(--ease-out);
-		transform-origin: left center;
+		background: var(--bg);
+		border: 1px solid var(--line-2);
+		color: var(--dim);
 	}
 	.box:focus-within {
-		border-color: rgb(255 210 122 / 0.6);
-		box-shadow: 0 0 0 3px rgb(255 210 122 / 0.14);
-	}
-	@keyframes grow {
-		from {
-			width: 32px;
-			opacity: 0.4;
-		}
+		border-color: var(--accent);
 	}
 	input {
 		flex: 1;
@@ -127,27 +127,38 @@
 		height: 100%;
 		border: 0;
 		background: transparent;
-		color: var(--text-1);
+		color: var(--text);
 		font-size: var(--text-md);
 	}
 	input::placeholder {
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	input:focus-visible {
-		box-shadow: none;
+		outline: none;
+	}
+	kbd {
+		flex: none;
+		padding: 1px 6px;
+		border-radius: var(--r-sm);
+		border: 1px solid var(--line-2);
+		color: var(--dim);
+		font: inherit;
+		font-size: 11px;
+		font-weight: 600;
+		white-space: nowrap;
 	}
 	.clear {
 		display: grid;
 		place-items: center;
-		width: 22px;
-		height: 22px;
+		width: 20px;
+		height: 20px;
 		border: 0;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: transparent;
-		color: var(--text-3);
+		color: var(--dim);
 	}
 	.clear:hover {
-		background: rgb(255 255 255 / 0.08);
-		color: var(--text-1);
+		background: var(--raise);
+		color: var(--text);
 	}
 </style>

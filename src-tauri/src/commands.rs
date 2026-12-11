@@ -163,6 +163,22 @@ pub async fn launch_game(app: AppHandle, id: String, force: Option<bool>) -> Cmd
     .await
 }
 
+/// Asks the game's launcher to update it without starting the game.
+#[tauri::command]
+pub async fn update_game(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(move || app.state::<AppState>().request_update(&app, &id)).await
+}
+
+/// Gives up on a launch that has not produced a running game. Gleam stops
+/// waiting and stops nudging the launcher; whatever was opened stays open.
+#[tauri::command]
+pub async fn cancel_launch(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.cancel_launch(&id);
+    // Always tell the UI, so a "Starting…" that outlived its launch clears too.
+    let _ = app.emit(state::EVENT_LAUNCH_STATUS, state::LaunchStatus { id, state: "cancelled", message: None });
+    Ok(())
+}
+
 /// Compares the account a game belongs to with the one its launcher is
 /// signed in to. `None` when they match or when either is unknown.
 fn account_mismatch(game: &Game) -> Option<LaunchOutcome> {
@@ -302,6 +318,35 @@ pub struct EpicImport {
     pub on_account: usize,
     /// Library games that were matched, with what each gained.
     pub games: Vec<EpicImportedGame>,
+    /// Entries Epic returned that match no game in the library (not
+    /// installed, or filed under an id Gleam does not know), longest first.
+    pub unmatched: Vec<EpicUnmatched>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicUnmatched {
+    /// Epic's own id for the game, as its playtime service reports it.
+    pub epic_id: String,
+    pub epic_secs: u64,
+}
+
+/// Every id Epic might file a library game's playtime under: its `AppName`
+/// (Gleam's source id) and the namespace and catalog item id that Gleam keeps
+/// in the launch link (`…://apps/<namespace>%3A<catalog id>%3A<AppName>?…`).
+fn epic_ids(game: &Game) -> Vec<String> {
+    let mut ids = vec![game.source_id.clone()];
+    if let LaunchSpec::Url { url } = &game.launch {
+        if let Some(rest) = url.split("://apps/").nth(1) {
+            let path = rest.split('?').next().unwrap_or(rest);
+            for part in path.replace("%3A", ":").replace("%3a", ":").split(':') {
+                if !part.is_empty() && !ids.iter().any(|id| id == part) {
+                    ids.push(part.to_string());
+                }
+            }
+        }
+    }
+    ids
 }
 
 #[derive(Debug, Serialize)]
@@ -329,18 +374,63 @@ pub async fn import_epic_playtime(app: AppHandle, pasted: String) -> CmdResult<E
     blocking(move || {
         let state = app.state::<AppState>();
         let playtime = gleam_runtime::epic_playtime::fetch(&pasted).map_err(err)?;
+        let library: Vec<Game> = state.db.all_games().map_err(err)?.into_iter().filter(|g| g.source == Source::Epic).collect();
         let mut games = Vec::new();
+        let mut unmatched = Vec::new();
         for entry in &playtime {
-            let raised = state.db.raise_playtime(Source::Epic, &entry.app_name, entry.secs).map_err(err)?;
+            let Some(game) = library.iter().find(|g| epic_ids(g).iter().any(|id| id.eq_ignore_ascii_case(&entry.app_name))) else {
+                unmatched.push(EpicUnmatched { epic_id: entry.app_name.clone(), epic_secs: entry.secs });
+                continue;
+            };
+            let raised = state.db.raise_playtime(Source::Epic, &game.source_id, entry.secs).map_err(err)?;
             if let Some((id, name, added_secs)) = raised {
                 state::emit_game(&app, &id);
                 games.push(EpicImportedGame { id, name, epic_secs: entry.secs, added_secs });
             }
         }
         games.sort_by_key(|g| g.name.to_lowercase());
-        Ok(EpicImport { on_account: playtime.len(), games })
+        unmatched.sort_by_key(|u| std::cmp::Reverse(u.epic_secs));
+        Ok(EpicImport { on_account: playtime.len(), games, unmatched })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gleam_core::UpdateState;
+
+    #[test]
+    fn epic_ids_cover_app_name_namespace_and_catalog_id() {
+        let game = Game {
+            id: "g".into(),
+            name: "Fortnite".into(),
+            source: Source::Epic,
+            source_id: "Fortnite".into(),
+            install_dir: None,
+            exe_path: None,
+            launch: LaunchSpec::Url {
+                url: "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true".into(),
+            },
+            uninstall: None,
+            hero_art: None,
+            cover_art: None,
+            icon: None,
+            has_custom_art: false,
+            has_custom_cover: false,
+            playtime_secs: 0,
+            last_played: None,
+            added_at: 0,
+            running: false,
+            update_state: UpdateState::Unknown,
+            account_id: None,
+        };
+        assert_eq!(epic_ids(&game), vec!["Fortnite", "fn", "4fe75bbc5a674f4f9b356b5c90567da5"]);
+
+        // A game without a launch link still matches on its AppName.
+        let plain = Game { launch: LaunchSpec::Exe { path: "C:/x.exe".into(), args: vec![], cwd: None }, ..game };
+        assert_eq!(epic_ids(&plain), vec!["Fortnite"]);
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -452,6 +542,39 @@ pub async fn reset_art(app: AppHandle, id: String) -> CmdResult<Game> {
         state.game(&id)
     })
     .await
+}
+
+/// Uses a copy of the chosen image as the game's cover.
+#[tauri::command]
+pub async fn set_custom_cover(app: AppHandle, id: String, image_path: String) -> CmdResult<Game> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.game(&id)?;
+        let copy = art::import_custom_cover(Path::new(&image_path), &state.art_dir, &id).map_err(err)?;
+        state.db.set_custom_cover(&id, Some(&copy.to_string_lossy())).map_err(err)?;
+        state::emit_game(&app, &id);
+        state.game(&id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_cover(app: AppHandle, id: String) -> CmdResult<Game> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.db.set_custom_cover(&id, None).map_err(err)?;
+        let _ = art::clear_custom_cover(&state.art_dir, &id);
+        state::emit_game(&app, &id);
+        state.game(&id)
+    })
+    .await
+}
+
+/// Looks for the game's splash and cover again. Returns at once; what is
+/// found arrives as `game-updated` events.
+#[tauri::command]
+pub async fn refetch_art(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(move || app.state::<AppState>().refetch_art(&app, &id)).await
 }
 
 #[tauri::command]

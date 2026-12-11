@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS games (
     update_state  TEXT NOT NULL DEFAULT 'unknown',
     account_id    TEXT,
     account_locked INTEGER NOT NULL DEFAULT 0,
+    custom_cover  TEXT,
     UNIQUE (source, source_id)
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -43,11 +44,12 @@ const ADDED_COLUMNS: &[(&str, &str)] = &[
     ("update_state", "TEXT NOT NULL DEFAULT 'unknown'"),
     ("account_id", "TEXT"),
     ("account_locked", "INTEGER NOT NULL DEFAULT 0"),
+    ("custom_cover", "TEXT"),
 ];
 
 const COLS: &str = "id, name, source, source_id, install_dir, exe_path, launch, uninstall, \
                     hero_art, cover_art, icon, custom_art, playtime_secs, last_played, added_at, \
-                    update_state, account_id";
+                    update_state, account_id, custom_cover";
 
 pub struct Db {
     conn: Mutex<Connection>,
@@ -67,6 +69,8 @@ fn row_to_game(row: &Row) -> DbResult<Game> {
     let uninstall: Option<String> = row.get(7)?;
     let hero: Option<String> = row.get(8)?;
     let custom: Option<String> = row.get(11)?;
+    let cover: Option<String> = row.get(9)?;
+    let custom_cover: Option<String> = row.get(17)?;
     Ok(Game {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -78,7 +82,8 @@ fn row_to_game(row: &Row) -> DbResult<Game> {
         uninstall: uninstall.and_then(|u| serde_json::from_str(&u).ok()),
         has_custom_art: custom.is_some(),
         hero_art: custom.or(hero),
-        cover_art: row.get(9)?,
+        has_custom_cover: custom_cover.is_some(),
+        cover_art: custom_cover.or(cover),
         icon: row.get(10)?,
         playtime_secs: row.get::<_, i64>(12)?.max(0) as u64,
         last_played: row.get(13)?,
@@ -273,6 +278,20 @@ impl Db {
     pub fn set_custom_art(&self, id: &str, path: Option<&str>) -> DbResult<()> {
         self.lock()
             .execute("UPDATE games SET custom_art = ?2 WHERE id = ?1", params![id, path])?;
+        Ok(())
+    }
+
+    pub fn set_custom_cover(&self, id: &str, path: Option<&str>) -> DbResult<()> {
+        self.lock()
+            .execute("UPDATE games SET custom_cover = ?2 WHERE id = ?1", params![id, path])?;
+        Ok(())
+    }
+
+    /// Forgets the automatically found splash and cover (not the icon, and
+    /// not anything the user chose), ahead of looking for them again.
+    pub fn clear_found_art(&self, id: &str) -> DbResult<()> {
+        self.lock()
+            .execute("UPDATE games SET hero_art = NULL, cover_art = NULL WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -518,6 +537,26 @@ mod tests {
         let g3 = db.get(&g.id).unwrap().unwrap();
         assert_eq!(g3.hero_art.as_deref(), Some("auto.jpg"));
         assert!(!g3.has_custom_art);
+
+        // The cover has its own override, independent of the splash.
+        db.set_auto_art(&g.id, None, Some("cover.jpg"), None).unwrap();
+        db.set_custom_cover(&g.id, Some("mine.png")).unwrap();
+        let g4 = db.get(&g.id).unwrap().unwrap();
+        assert_eq!(g4.cover_art.as_deref(), Some("mine.png"));
+        assert!(g4.has_custom_cover && !g4.has_custom_art);
+        assert_eq!(g4.hero_art.as_deref(), Some("auto.jpg"));
+        db.set_custom_cover(&g.id, None).unwrap();
+        let g5 = db.get(&g.id).unwrap().unwrap();
+        assert_eq!(g5.cover_art.as_deref(), Some("cover.jpg"));
+        assert!(!g5.has_custom_cover);
+
+        // Looking again forgets what was found, never what the user chose.
+        db.set_custom_cover(&g.id, Some("mine.png")).unwrap();
+        db.clear_found_art(&g.id).unwrap();
+        let g6 = db.get(&g.id).unwrap().unwrap();
+        assert_eq!(g6.hero_art, None);
+        assert_eq!(g6.cover_art.as_deref(), Some("mine.png"));
+        assert_eq!(g6.icon.as_deref(), Some("icon.png"));
     }
 
     #[test]

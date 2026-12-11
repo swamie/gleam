@@ -51,6 +51,57 @@ export function mockHero(seed: number): string {
 <circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="#fff1d0" opacity="0.92"/>${layers}</svg>`);
 }
 
+function esc(s: string): string {
+	return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
+}
+
+/** Splits a title into at most three lines of roughly `max` characters. */
+function titleLines(name: string, max: number): string[] {
+	const words = name.toUpperCase().split(/\s+/);
+	const lines: string[] = [];
+	let cur = '';
+	for (const w of words) {
+		if (cur && (cur + ' ' + w).length > max) {
+			lines.push(cur);
+			cur = w;
+		} else cur = cur ? `${cur} ${w}` : w;
+	}
+	if (cur) lines.push(cur);
+	return lines.slice(0, 3);
+}
+
+/** A portrait (2:3) poster: a landscape with the title set in bold. */
+export function mockCover(seed: number, name: string): string {
+	const rand = seeded(seed ^ 0x51ed270b);
+	const w = 600;
+	const h = 900;
+	const hue = Math.floor(rand() * 360);
+	const sky1 = `hsl(${hue} 50% ${14 + rand() * 10}%)`;
+	const sky2 = `hsl(${(hue + 30) % 360} 65% ${48 + rand() * 14}%)`;
+	const sunX = 120 + rand() * 360;
+	const sunY = 250 + rand() * 200;
+	const sunR = 50 + rand() * 70;
+	let layers = '';
+	for (let i = 0; i < 4; i++) {
+		const t = i / 3;
+		const lh = (hue + 200 + i * 14) % 360;
+		layers += `<polygon points="${ridge(rand, 560 + i * 90, 170 - i * 25, w, h)}" fill="hsl(${lh} ${35 + t * 15}% ${40 - t * 32}%)"/>`;
+	}
+	const lines = titleLines(name, 13);
+	const size = lines.some((l) => l.length > 10) ? 50 : 62;
+	const text = lines
+		.map(
+			(l, i) =>
+				`<text x="300" y="${110 + i * (size + 6)}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-weight="800" font-size="${size}" letter-spacing="2" fill="#fff8ea">${esc(l)}</text>`
+		)
+		.join('');
+	return dataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky1}"/><stop offset="0.7" stop-color="${sky2}"/></linearGradient></defs>
+<rect width="${w}" height="${h}" fill="url(#s)"/>
+<circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="#fff1d0" opacity="0.9"/>${layers}
+<rect width="${w}" height="${h * 0.32}" fill="#000" fill-opacity="0.18"/>${text}</svg>`);
+}
+
 /** A small round emblem. */
 export function mockIcon(seed: number): string {
 	const rand = seeded(seed ^ 0x9e3779b9);

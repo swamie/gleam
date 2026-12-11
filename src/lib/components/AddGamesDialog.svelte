@@ -3,7 +3,6 @@
 	import Download from '@lucide/svelte/icons/download';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import type { AddTab } from '$lib/state/ui.svelte';
 	import Modal from './Modal.svelte';
 	import ImportSection from './add/ImportSection.svelte';
@@ -17,7 +16,7 @@
 
 	const TABS: { id: AddTab; label: string; icon: typeof Download }[] = [
 		{ id: 'import', label: 'Import from launchers', icon: Download },
-		{ id: 'manual', label: 'Add a game manually', icon: FilePlus },
+		{ id: 'manual', label: 'Add a game', icon: FilePlus },
 		{ id: 'scan', label: 'Scan folders', icon: FolderSearch }
 	];
 
@@ -36,11 +35,6 @@
 </script>
 
 <Modal title="Add games" width={660} {onclose}>
-	<p class="promise">
-		<ShieldCheck size={16} aria-hidden="true" />
-		<span>Gleam only reads and launches your games. It never moves, edits or deletes their files.</span>
-	</p>
-
 	<div class="tabs" role="tablist" aria-label="Ways to add games" tabindex="-1" onkeydown={onTabKey}>
 		{#each TABS as t (t.id)}
 			{@const Icon = t.icon}
@@ -71,53 +65,33 @@
 </Modal>
 
 <style>
-	.promise {
-		display: flex;
-		align-items: center;
-		gap: 9px;
-		margin: 0 0 14px;
-		padding: 9px 12px;
-		border-radius: var(--r-md);
-		background: rgb(127 220 176 / 0.08);
-		color: #bfeedd;
-		font-size: var(--text-sm);
-	}
-	.promise :global(svg) {
-		flex: none;
-		color: var(--ok);
-	}
 	.tabs {
 		display: flex;
-		gap: 4px;
-		padding: 4px;
-		border-radius: 11px;
-		background: rgb(0 0 0 / 0.25);
-		border: 1px solid var(--line);
+		gap: 22px;
+		border-bottom: 1px solid var(--line);
 	}
 	[role='tab'] {
-		flex: 1;
 		display: inline-flex;
 		align-items: center;
-		justify-content: center;
 		gap: 7px;
-		height: 34px;
-		padding: 0 10px;
+		padding: 6px 0 9px;
 		border: 0;
-		border-radius: 8px;
+		border-bottom: 3px solid transparent;
+		margin-bottom: -1px;
 		background: transparent;
-		color: var(--text-2);
-		font-size: var(--text-md);
-		font-weight: 500;
+		color: var(--mute);
+		font-weight: 600;
 		white-space: nowrap;
 	}
 	[role='tab']:hover {
-		color: var(--text-1);
-		background: rgb(255 255 255 / 0.05);
+		color: var(--text);
 	}
 	[role='tab'][aria-selected='true'] {
-		background: var(--bg-4);
-		color: var(--text-1);
-		box-shadow: inset 0 0 0 1px var(--line-strong);
+		color: var(--text);
+		border-bottom-color: var(--accent);
+	}
+	[role='tab']:focus-visible {
+		outline-offset: 0;
 	}
 	.panel {
 		padding-top: 16px;

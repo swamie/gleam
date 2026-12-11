@@ -17,10 +17,11 @@ import type {
 	Settings,
 	Source,
 	SourceStatus,
-	UpdateProgress
+	UpdateProgress,
+	UpdateState
 } from './types';
 import { hashString } from './art';
-import { mockHero, mockIcon } from './mockArt';
+import { mockCover, mockHero, mockIcon } from './mockArt';
 
 const DAY = 86_400;
 
@@ -45,11 +46,15 @@ interface Seed {
 	/** Days since added */
 	addedDays: number;
 	hero: boolean | 'broken';
+	/** Portrait cover; defaults to true. */
+	cover?: boolean | 'broken';
 	icon: boolean;
 	uninstall: boolean;
 	/** false: only appears after "Import from launchers" */
 	start?: boolean;
 	exe?: string;
+	/** Overrides the hash-based update state. */
+	update?: UpdateState;
 }
 
 const SEEDS: Seed[] = [
@@ -60,19 +65,19 @@ const SEEDS: Seed[] = [
 	{ name: 'Disco Elysium – The Final Cut', source: 'steam', hours: 33.2, lastDays: 95, addedDays: 400, hero: true, icon: false, uninstall: true },
 	{ name: 'Outer Wilds', source: 'steam', hours: 0, lastDays: null, addedDays: 2, hero: true, icon: true, uninstall: true },
 	{ name: 'Celeste', source: 'steam', hours: 12.9, lastDays: 220, addedDays: 700, hero: 'broken', icon: true, uninstall: true },
-	{ name: 'Elden Ring', source: 'steam', hours: 154.3, lastDays: 6, addedDays: 180, hero: true, icon: true, uninstall: true },
+	{ name: 'Elden Ring', source: 'steam', hours: 154.3, lastDays: 6, addedDays: 180, hero: true, icon: true, uninstall: true, update: 'updating' },
 	{ name: 'Alan Wake 2', source: 'epic', hours: 19.4, lastDays: 12, addedDays: 90, hero: true, icon: true, uninstall: true },
-	{ name: 'Fortnite', source: 'epic', hours: 8.3, lastDays: 2, addedDays: 60, hero: false, icon: false, uninstall: true },
+	{ name: 'Fortnite', source: 'epic', hours: 8.3, lastDays: 2, addedDays: 60, hero: false, cover: false, icon: true, uninstall: true },
 	{ name: 'Death Stranding Director’s Cut', source: 'epic', hours: 0.4, lastDays: 31, addedDays: 31, hero: true, icon: false, uninstall: true },
-	{ name: 'Control Ultimate Edition', source: 'epic', hours: 0, lastDays: null, addedDays: 14, hero: false, icon: false, uninstall: true },
+	{ name: 'Control Ultimate Edition', source: 'epic', hours: 0, lastDays: null, addedDays: 14, hero: false, cover: false, icon: false, uninstall: true },
 	{ name: 'Diablo IV', source: 'battlenet', hours: 64.0, lastDays: 4, addedDays: 250, hero: true, icon: true, uninstall: true },
 	{ name: 'Overwatch 2', source: 'battlenet', hours: 120.7, lastDays: 0, addedDays: 330, hero: false, icon: false, uninstall: true },
-	{ name: 'StarCraft II', source: 'battlenet', hours: 2.2, lastDays: 400, addedDays: 800, hero: false, icon: false, uninstall: true },
-	{ name: 'Valorant', source: 'riot', hours: 88.8, lastDays: 1, addedDays: 150, hero: false, icon: false, uninstall: false },
+	{ name: 'StarCraft II', source: 'battlenet', hours: 2.2, lastDays: 400, addedDays: 800, hero: false, cover: false, icon: true, uninstall: true },
+	{ name: 'Valorant', source: 'riot', hours: 88.8, lastDays: 1, addedDays: 150, hero: false, cover: false, icon: true, uninstall: false },
 	{ name: 'League of Legends', source: 'riot', hours: 503.5, lastDays: 9, addedDays: 900, hero: false, icon: false, uninstall: true },
-	{ name: 'Cave Story+', source: 'standalone', hours: 6.1, lastDays: 45, addedDays: 120, hero: false, icon: false, uninstall: false, exe: 'D:\\Games\\Cave Story+\\CaveStory+.exe' },
-	{ name: 'Dwarf Fortress', source: 'standalone', hours: 71.0, lastDays: 23, addedDays: 210, hero: false, icon: false, uninstall: true, exe: 'D:\\Games\\Dwarf Fortress\\Dwarf Fortress.exe' },
-	{ name: 'A Very Long Standalone Game Title That Will Certainly Need Truncating', source: 'standalone', hours: 0.05, lastDays: 60, addedDays: 61, hero: false, icon: false, uninstall: false, exe: 'E:\\Indie\\Long Title\\game.exe' },
+	{ name: 'Cave Story+', source: 'standalone', hours: 6.1, lastDays: 45, addedDays: 120, hero: false, cover: false, icon: false, uninstall: false, exe: 'D:\\Games\\Cave Story+\\CaveStory+.exe' },
+	{ name: 'Dwarf Fortress', source: 'standalone', hours: 71.0, lastDays: 23, addedDays: 210, hero: false, cover: 'broken', icon: false, uninstall: true, exe: 'D:\\Games\\Dwarf Fortress\\Dwarf Fortress.exe' },
+	{ name: 'A Very Long Standalone Game Title That Will Certainly Need Truncating', source: 'standalone', hours: 0.05, lastDays: 60, addedDays: 61, hero: false, cover: false, icon: false, uninstall: false, exe: 'E:\\Indie\\Long Title\\game.exe' },
 	// Only appear after importing:
 	{ name: 'Slay the Spire', source: 'steam', hours: 140, lastDays: 70, addedDays: 0, hero: true, icon: true, uninstall: true, start: false },
 	{ name: 'Terraria', source: 'steam', hours: 55, lastDays: 300, addedDays: 0, hero: true, icon: true, uninstall: true, start: false },
@@ -140,14 +145,14 @@ function detectedFromSeed(s: Seed): DetectedGame {
 		uninstall,
 		art: {
 			hero: s.hero === 'broken' ? '/mock/missing-hero.jpg' : s.hero ? mockHero(h) : null,
-			cover: null,
+			cover: s.cover === 'broken' ? '/mock/missing-cover.jpg' : s.cover === false ? null : mockCover(h, s.name),
 			icon: s.icon ? mockIcon(h) : null,
 			steamAppId: s.source === 'steam' ? Number(sourceId) : null
 		},
 		importedPlaytimeSecs: Math.round(s.hours * 3600),
 		importedLastPlayed: s.lastDays == null ? null : nowSecs() - s.lastDays * DAY - (h % 7200),
 		// A few Steam games need an update or belong to the second account.
-		updateState: s.source !== 'steam' ? 'unknown' : h % 4 === 0 ? 'available' : 'current',
+		updateState: s.update ?? (s.source !== 'steam' ? 'unknown' : h % 4 === 0 ? 'available' : 'current'),
 		accountId: s.source === 'steam' ? (h % 3 === 0 ? MOCK_ACCOUNTS[1].id : MOCK_ACCOUNTS[0].id) : null
 	};
 }
@@ -156,10 +161,12 @@ let nextId = 1;
 const MOCK_VERSION = '0.1.1';
 let mockUpdateInstalled = false;
 const originalHero = new Map<string, string | null>();
+const originalCover = new Map<string, string | null>();
 
 function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
 	const id = `g${nextId++}`;
 	originalHero.set(id, d.art.hero);
+	originalCover.set(id, d.art.cover);
 	return {
 		id,
 		name: d.name,
@@ -173,6 +180,7 @@ function toGame(d: DetectedGame, addedAt = nowSecs()): Game {
 		coverArt: d.art.cover,
 		icon: d.art.icon,
 		hasCustomArt: false,
+		hasCustomCover: false,
 		playtimeSecs: d.importedPlaytimeSecs ?? 0,
 		lastPlayed: d.importedLastPlayed,
 		addedAt,
@@ -278,6 +286,8 @@ function scanResults(path: string): Candidate[] {
 
 // --- Running games ---------------------------------------------------------
 
+/** Mock launches the user cancelled before the game "appeared". */
+const cancelledLaunches = new Set<string>();
 const RUN_MS = 40_000;
 /** Timers of running mock games, so "Stop" can end them early. */
 const runTimers = new Map<string, ReturnType<typeof setInterval>>();
@@ -289,6 +299,7 @@ function runGame(id: string) {
 	setTimeout(() => {
 		const g = games.find((x) => x.id === id);
 		if (!g) return;
+		if (cancelledLaunches.delete(id)) return;
 		g.running = true;
 		g.lastPlayed = nowSecs();
 		fireUpdated(g);
@@ -418,15 +429,39 @@ export const mockApi: Api = {
 			const expected = MOCK_ACCOUNTS.find((a) => a.id === g.accountId) ?? null;
 			return clone({ kind: 'accountMismatch' as const, expected, active, canSwitch: !!expected?.remembered });
 		}
+		cancelledLaunches.delete(id);
 		fireLaunch({ id, state: 'starting', message: null });
 		if (g.source === 'riot') {
-			// Riot: pretend the client is waiting for a sign-in first.
-			setTimeout(() => fireLaunch({ id, state: 'waiting', message: `Riot Games is open but ${g.name} hasn't started. If it's asking you to sign in or update, do that; Gleam will start the game as soon as it can.` }), 2500);
-			setTimeout(() => runGame(id), 6000);
+			// Riot: the client opens on the game's page and waits for the user,
+			// so the mock never starts it by itself: a launch to cancel.
+			setTimeout(() => {
+				if (!cancelledLaunches.has(id)) {
+					fireLaunch({ id, state: 'waiting', message: `Riot Games is open on ${g.name}: press Play there. Riot no longer lets other apps start its games, but Gleam will track ${g.name} as soon as it is running.` });
+					fireLaunch({ id, state: 'done', message: null });
+				}
+			}, 2500);
 		} else {
 			runGame(id);
 		}
 		return { kind: 'started' as const };
+	},
+
+	updateGame: async (id) => {
+		await wait(400);
+		const g = find(id);
+		if (g.source !== 'steam' && g.source !== 'battlenet') throw `Gleam can't ask ${g.source} to update a game`;
+		g.updateState = 'updating';
+		fireUpdated(g);
+		// The mock "update" takes a few seconds.
+		setTimeout(() => {
+			g.updateState = 'current';
+			fireUpdated(g);
+		}, 8000);
+	},
+
+	cancelLaunch: async (id) => {
+		cancelledLaunches.add(id);
+		fireLaunch({ id, state: 'cancelled', message: null });
 	},
 
 	switchAccountAndLaunch: async (id) => {
@@ -491,7 +526,12 @@ export const mockApi: Api = {
 			fireUpdated(g);
 			return { id: g.id, name: g.name, epicSecs, addedSecs };
 		});
-		return { onAccount: result.length + 9, games: result };
+		const unmatched = [
+			{ epicId: 'Sugar', epicSecs: 412_000 },
+			{ epicId: '9d2d0eb64d5c44529cece33fe2a46482', epicSecs: 96_300 },
+			{ epicId: 'Jaguar', epicSecs: 5400 }
+		];
+		return { onAccount: result.length + unmatched.length, games: result, unmatched };
 	},
 
 	openGameFolder: async (id) => {
@@ -527,6 +567,35 @@ export const mockApi: Api = {
 		g.hasCustomArt = false;
 		fireUpdated(g);
 		return clone(g);
+	},
+
+	setCustomCover: async (id, imagePath) => {
+		await wait(300);
+		const g = find(id);
+		g.coverArt = mockCover(hashString(imagePath + id + 'cover'), g.name);
+		g.hasCustomCover = true;
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	resetCover: async (id) => {
+		await wait(200);
+		const g = find(id);
+		g.coverArt = originalCover.get(id) ?? null;
+		g.hasCustomCover = false;
+		fireUpdated(g);
+		return clone(g);
+	},
+
+	refetchArt: async (id) => {
+		const g = find(id);
+		// Pretend a lookup finds a splash for a game that had none.
+		setTimeout(() => {
+			if (!g.heroArt) {
+				g.heroArt = mockHero(hashString(g.name));
+				fireUpdated(g);
+			}
+		}, 1500);
 	},
 
 	renameGame: async (id, name) => {

@@ -62,14 +62,14 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--sp-2);
+		gap: 8px;
 		margin-bottom: 6px;
 	}
 	h3 {
 		margin: 0;
 		font-size: var(--text-sm);
 		font-weight: 600;
-		color: var(--text-2);
+		color: var(--mute);
 		text-transform: uppercase;
 		letter-spacing: 0.07em;
 	}
@@ -77,7 +77,7 @@
 		height: 30px;
 		padding: 0 10px;
 		font-size: var(--text-sm);
-		color: var(--accent-text);
+		color: var(--accent);
 	}
 	ul {
 		list-style: none;
@@ -93,14 +93,14 @@
 		gap: 10px;
 		height: 38px;
 		padding: 0 6px 0 12px;
-		color: var(--text-2);
+		color: var(--mute);
 	}
 	li + li {
 		border-top: 1px solid var(--line);
 	}
 	.path {
 		flex: 1;
-		color: var(--text-1);
+		color: var(--text);
 		font-size: var(--text-md);
 	}
 	.remove {
@@ -110,9 +110,9 @@
 	.empty {
 		margin: 0;
 		padding: 12px;
-		border: 1px dashed var(--line-strong);
+		border: 1px dashed var(--line-2);
 		border-radius: var(--r-md);
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 	}
 </style>

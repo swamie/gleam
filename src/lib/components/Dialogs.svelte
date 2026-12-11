@@ -11,6 +11,7 @@
 	import AccountPickerDialog from './AccountPickerDialog.svelte';
 	import UpdateDialog from './UpdateDialog.svelte';
 	import EpicPlaytimeDialog from './EpicPlaytimeDialog.svelte';
+	import ReportDialog from './ReportDialog.svelte';
 	import { library } from '$lib/state/library.svelte';
 
 	const d = $derived(ui.dialog);
@@ -21,6 +22,10 @@
 	<AddGamesDialog initialTab={d.tab} onclose={close} />
 {:else if d?.kind === 'settings'}
 	<SettingsDialog onclose={close} />
+{:else if d?.kind === 'bugReport'}
+	<ReportDialog mode="bug" onclose={close} />
+{:else if d?.kind === 'rateApp'}
+	<ReportDialog mode="rate" onclose={close} />
 {:else if d?.kind === 'rename'}
 	{#key d.game.id}
 		<RenameDialog game={d.game} onclose={close} />

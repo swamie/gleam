@@ -2,7 +2,7 @@
 // selection. Components read from `library` and call its methods.
 
 import { SvelteSet } from 'svelte/reactivity';
-import { api } from '$lib/api';
+import { api, canUpdate } from '$lib/api';
 import type { Game, LaunchStatus, Source } from '$lib/types';
 import { accounts } from './accounts.svelte';
 import { ui } from './ui.svelte';
@@ -56,6 +56,11 @@ function writeStorage(key: string, value: string | null) {
 	}
 }
 
+/** The launcher has an update pending for the game, or is installing one. */
+export function needsUpdate(g: Game): boolean {
+	return g.updateState === 'available' || g.updateState === 'updating';
+}
+
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 function fold(s: string): string {
@@ -86,11 +91,15 @@ class LibraryStore {
 	selectedId = $state<string | null>(readStorage(SELECTED_KEY));
 	query = $state('');
 	sources = new SvelteSet<Source>();
+	/** Show only games that need an update. */
+	updatesOnly = $state(false);
 	sort = $state<SortKey>((readStorage(SORT_KEY) as SortKey | null) ?? 'name');
 	/** Games whose launch was requested and which are not running yet. */
 	starting = new SvelteSet<string>();
 	/** Games being closed right now. */
 	stopping = new SvelteSet<string>();
+	/** Games whose update request is in flight. */
+	requestingUpdate = new SvelteSet<string>();
 	/** Ticks once a minute so "Today"/"Yesterday" stay correct. */
 	now = $state(Date.now());
 
@@ -110,16 +119,34 @@ class LibraryStore {
 		return c;
 	});
 
-	filtering = $derived(this.sources.size > 0 || this.query.trim() !== '');
+	/** Games whose launcher reports a pending or running update. */
+	updateCount = $derived(this.games.filter(needsUpdate).length);
+
+	/** Launcher chips or "Needs update" are narrowing the list (search not counted). */
+	chipFiltering = $derived(this.sources.size > 0 || this.updatesOnly);
+
+	filtering = $derived(this.chipFiltering || this.query.trim() !== '');
 
 	visible = $derived.by(() => {
 		const q = fold(this.query.trim());
 		const sources = this.sources;
+		const updatesOnly = this.updatesOnly;
 		const list = this.games.filter(
-			(g) => (sources.size === 0 || sources.has(g.source)) && (q === '' || fold(g.name).includes(q))
+			(g) =>
+				(sources.size === 0 || sources.has(g.source)) &&
+				(!updatesOnly || needsUpdate(g)) &&
+				(q === '' || fold(g.name).includes(q))
 		);
 		return list.sort(compare(this.sort));
 	});
+
+	/** The five most recently played games, for the list view. */
+	recent = $derived(
+		this.games
+			.filter((g) => g.lastPlayed != null)
+			.sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0))
+			.slice(0, 5)
+	);
 
 	selected = $derived(this.visible.find((g) => g.id === this.selectedId) ?? null);
 
@@ -142,11 +169,18 @@ class LibraryStore {
 
 	showOnly(source: Source) {
 		this.sources.clear();
+		this.updatesOnly = false;
 		this.sources.add(source);
 	}
 
-	clearFilters() {
+	/** Clears the launcher chips and "Needs update" (not the search). */
+	showAll() {
 		this.sources.clear();
+		this.updatesOnly = false;
+	}
+
+	clearFilters() {
+		this.showAll();
 		this.query = '';
 	}
 
@@ -239,6 +273,9 @@ class LibraryStore {
 				// The launch command went through; the game should show up soon.
 				if (this.starting.has(status.id)) this.#armStartTimer(status.id, STARTING_AFTER_DONE_MS);
 				break;
+			case 'cancelled':
+				this.#clearStarting(status.id);
+				break;
 		}
 	}
 
@@ -264,6 +301,20 @@ class LibraryStore {
 		}
 	}
 
+	/**
+	 * Gives up on a launch that hasn't produced a running game. The button
+	 * goes back to Play at once; the backend stops waiting and nudging.
+	 */
+	async cancelLaunch(game: Game): Promise<void> {
+		if (!this.starting.has(game.id)) return;
+		this.#clearStarting(game.id);
+		try {
+			await api.cancelLaunch(game.id);
+		} catch (e) {
+			ui.error(e);
+		}
+	}
+
 	/** Switches the launcher to the game's account, then starts the game. */
 	async switchAndPlay(game: Game): Promise<boolean> {
 		if (this.starting.has(game.id)) return false;
@@ -278,6 +329,35 @@ class LibraryStore {
 			ui.error(e);
 			return false;
 		}
+	}
+
+	/** Asks the launcher to update a game. The game's updateState follows through onGameUpdated. */
+	async update(game: Game): Promise<void> {
+		if (this.requestingUpdate.has(game.id)) return;
+		this.requestingUpdate.add(game.id);
+		try {
+			await api.updateGame(game.id);
+		} catch (e) {
+			ui.error(e);
+		} finally {
+			this.requestingUpdate.delete(game.id);
+		}
+	}
+
+	/** What the primary button does for a game: play, update, or nothing (busy). */
+	primaryAction(game: Game): 'play' | 'update' | 'updating' | 'starting' | 'running' {
+		if (game.running) return 'running';
+		if (this.starting.has(game.id)) return 'starting';
+		if (game.updateState === 'updating' || this.requestingUpdate.has(game.id)) return 'updating';
+		if (game.updateState === 'available' && canUpdate(game)) return 'update';
+		return 'play';
+	}
+
+	/** Enter / double-click: update when that's what the game needs, otherwise play. */
+	playOrUpdate(game: Game): void {
+		const a = this.primaryAction(game);
+		if (a === 'update') void this.update(game);
+		else if (a === 'play') void this.play(game);
 	}
 
 	/** Closes a running game. Resolves true when the request went through. */

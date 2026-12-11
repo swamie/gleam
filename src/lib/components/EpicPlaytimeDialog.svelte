@@ -53,8 +53,14 @@
 		<div class="done" aria-live="polite">
 			{#if result.games.length === 0}
 				<p class="lead">
-					<strong>Nothing to import.</strong> Epic has playtime for {result.onAccount}
-					{result.onAccount === 1 ? 'game' : 'games'} on that account, but none of them is in your Gleam library.
+					{#if result.onAccount === 0}
+						<strong>Nothing to import.</strong> Epic has no playtime on record for that account. If you play on
+						a different Epic account, sign in to that one on Epic’s page and try again.
+					{:else}
+						<strong>Nothing to import.</strong> Epic has playtime for {result.onAccount}
+						{result.onAccount === 1 ? 'entry' : 'entries'} on that account, but none of them matches a game in
+						your Gleam library. They are listed below.
+					{/if}
 				</p>
 			{:else if gained.length === 0}
 				<p class="lead">
@@ -78,6 +84,27 @@
 						</li>
 					{/each}
 				</ul>
+			{/if}
+			{#if result.unmatched.length > 0}
+				<details class="unmatched" open={result.games.length === 0}>
+					<summary>
+						Epic also has playtime for {result.unmatched.length}
+						{result.unmatched.length === 1 ? 'entry' : 'entries'} that match nothing in your library
+					</summary>
+					<p class="note">
+						These are games that aren’t installed, or that Epic files under an id Gleam doesn’t recognise. Epic
+						reports ids, not names.
+					</p>
+					<ul class="games">
+						{#each result.unmatched as entry (entry.epicId)}
+							<li>
+								<span class="name truncate selectable" title={entry.epicId}>{entry.epicId}</span>
+								<span class="time">{formatPlaytime(entry.epicSecs)}</span>
+								<span class="delta none">not in library</span>
+							</li>
+						{/each}
+					</ul>
+				</details>
 			{/if}
 			<p class="note">The sign-in used for this import has been ended. Gleam kept nothing from it.</p>
 		</div>
@@ -133,11 +160,11 @@
 <style>
 	.lead {
 		margin: 0 0 14px;
-		color: var(--text-2);
+		color: var(--mute);
 		line-height: 1.55;
 	}
 	.lead strong {
-		color: var(--text-1);
+		color: var(--text);
 		font-weight: 600;
 	}
 	.steps {
@@ -171,22 +198,22 @@
 		min-height: 64px;
 		max-height: 160px;
 		padding: 9px 11px;
-		border-radius: 9px;
-		border: 1px solid var(--line-strong);
+		border-radius: var(--r-md);
+		border: 1px solid var(--line-2);
 		background: rgb(0 0 0 / 0.28);
-		color: var(--text-1);
+		color: var(--text);
 		font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 		font-size: var(--text-sm);
 		line-height: 1.45;
 		overflow-wrap: anywhere;
 	}
 	textarea:focus-visible {
-		outline: 2px solid #ffb37a;
+		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
 	.note {
 		margin: 0;
-		color: var(--text-3);
+		color: var(--dim);
 		font-size: var(--text-sm);
 		line-height: 1.5;
 	}
@@ -204,7 +231,7 @@
 		max-height: 240px;
 		overflow-y: auto;
 		border: 1px solid var(--line);
-		border-radius: 10px;
+		border-radius: var(--r-md);
 	}
 	.games li {
 		display: grid;
@@ -213,6 +240,22 @@
 		gap: 14px;
 		padding: 9px 12px;
 	}
+	.unmatched {
+		margin: 0 0 14px;
+	}
+	.unmatched summary {
+		cursor: pointer;
+		color: var(--mute);
+		font-size: var(--text-sm);
+		margin-bottom: 8px;
+	}
+	.unmatched .note {
+		margin-bottom: 8px;
+	}
+	.unmatched .games {
+		margin-bottom: 0;
+		max-height: 180px;
+	}
 	.games li + li {
 		border-top: 1px solid var(--line);
 	}
@@ -220,17 +263,17 @@
 		font-weight: 500;
 	}
 	.time {
-		color: var(--text-2);
+		color: var(--mute);
 		font-variant-numeric: tabular-nums;
 	}
 	.delta {
 		text-align: right;
-		color: var(--running);
+		color: var(--ok);
 		font-weight: 600;
 		font-variant-numeric: tabular-nums;
 	}
 	.delta.none {
-		color: var(--text-3);
+		color: var(--dim);
 		font-weight: 400;
 	}
 </style>

@@ -54,7 +54,14 @@ pub enum LaunchNote {
     /// The client is up but the game has not appeared yet; it is most likely
     /// waiting for the user (a sign-in, an update, a prompt).
     WaitingForClient,
+    /// The client was opened on the game's page, but it will not start the
+    /// game for another program: the user has to press Play in the client.
+    PressPlayInClient,
 }
+
+/// How long the Riot Client gets to start a game by itself before Gleam
+/// tells the user to press Play there.
+const RIOT_AUTO_LAUNCH_WAIT: Duration = Duration::from_secs(20);
 
 /// Starts a game and, for store clients that need it, sees the launch through.
 ///
@@ -62,13 +69,18 @@ pub enum LaunchNote {
 ///
 /// - **Battle.net** ignores `--exec="launch …"` unless it is already running
 ///   and loaded, so it is started first and given time to come up.
-/// - **Riot Client** drops a `--launch-product` request when nobody is signed
-///   in, and does not pick it up again after the sign-in.
+///   The launch command is sent again at growing intervals until
+///   `game_running` reports the game, the client is closed, or about four
+///   minutes have passed.
+/// - **Riot Client**: Riot has switched off starting a game from a
+///   `--launch-product` request (its log reports the server-side flag
+///   `autoLaunch.disabled`). The request still opens the client on the
+///   game's page, so it is sent once; if the game has not started shortly
+///   after, the caller is told the user must press Play there. Sending it
+///   again would only pull the client's window to the front.
 ///
-/// For both, the launch command is sent again at growing intervals until
-/// `game_running` reports the game, the client is closed, or about four
-/// minutes have passed. This call blocks for that long, so run it off the UI
-/// thread. `note` is called from the same thread.
+/// This call can block for minutes, so run it off the UI thread. `note` is
+/// called from the same thread.
 pub fn start_game(
     source: Source,
     spec: &LaunchSpec,
@@ -103,16 +115,36 @@ pub fn start_game(
         (Source::Riot, LaunchSpec::Exe { path, args, .. })
             if is_named(path, "riotclientservices.exe") && args.iter().any(|a| a.starts_with("--launch-product")) =>
         {
-            send_until_running(
-                &|| run(spec),
-                game_running,
-                &|| !clients::running_pids(Source::Riot).is_empty(),
-                note,
-                &secs(&[45, 20, 20, 30, 30, 40, 40]),
-                "The Riot Client",
-            )
+            send_once_then_hand_over(&|| run(spec), game_running, note, RIOT_AUTO_LAUNCH_WAIT)
         }
         _ => run(spec),
+    }
+}
+
+/// How to ask a game's launcher to update it WITHOUT starting it, for the
+/// launchers where Gleam knows a way. `None` means the launcher only
+/// updates a game as part of starting it.
+///
+/// - **Steam**: `steam://validate/<appid>`. Steam has no "update" link, but
+///   asking it to validate an installed game makes it check the files and
+///   then download and apply the pending update, with no click in Steam and
+///   without starting the game (verified against Steam's content log).
+/// - **Battle.net**: `battlenet://<CODE>` opens the client on the game's
+///   page, where its own Update button is. The code is the one already used
+///   to launch the game (`--exec=launch <CODE>`).
+pub fn update_request(source: Source, source_id: &str, launch: &LaunchSpec) -> Option<LaunchSpec> {
+    match source {
+        Source::Steam => {
+            let app_id: u32 = source_id.trim().parse().ok()?;
+            Some(LaunchSpec::Url { url: format!("steam://validate/{app_id}") })
+        }
+        Source::BattleNet => {
+            let LaunchSpec::Exe { args, .. } = launch else { return None };
+            let code = args.iter().find_map(|a| a.strip_prefix("--exec=launch "))?.trim();
+            let ok = !code.is_empty() && code.len() <= 16 && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            ok.then(|| LaunchSpec::Url { url: format!("battlenet://{code}") })
+        }
+        _ => None,
     }
 }
 
@@ -133,6 +165,24 @@ fn wait_until(timeout: Duration, done: impl Fn() -> bool) -> bool {
         }
         std::thread::sleep(step);
     }
+}
+
+/// Sends a launch command once. If the game has not appeared after `wait`,
+/// the rest is up to the user: report that and return successfully.
+fn send_once_then_hand_over(
+    send: &dyn Fn() -> Result<(), RuntimeError>,
+    game_running: &dyn Fn() -> bool,
+    note: &dyn Fn(LaunchNote),
+    wait: Duration,
+) -> Result<(), RuntimeError> {
+    if game_running() {
+        return Ok(());
+    }
+    send()?;
+    if !wait_until(wait, game_running) {
+        note(LaunchNote::PressPlayInClient);
+    }
+    Ok(())
 }
 
 /// Sends a launch command, waits, and sends it again until the game shows up.
@@ -520,6 +570,58 @@ mod tests {
         sends.set(0);
         assert!(send_until_running(&count, &|| true, &|| true, &|_| {}, &[ms(5)], "x").is_ok());
         assert_eq!(sends.get(), 0);
+    }
+
+    #[test]
+    fn a_client_that_will_not_auto_launch_is_asked_once_then_handed_to_the_user() {
+        use std::cell::Cell;
+        let ms = Duration::from_millis;
+        let sends = Cell::new(0);
+        let notes = Cell::new(0);
+        let send = || {
+            sends.set(sends.get() + 1);
+            Ok(())
+        };
+        let note = |n| {
+            assert_eq!(n, LaunchNote::PressPlayInClient);
+            notes.set(notes.get() + 1);
+        };
+        // The game never starts by itself: one send, one note, and no error.
+        assert!(send_once_then_hand_over(&send, &|| false, &note, ms(10)).is_ok());
+        assert_eq!((sends.get(), notes.get()), (1, 1));
+
+        // It does start by itself (should Riot switch auto-launch back on): no note.
+        sends.set(0);
+        notes.set(0);
+        assert!(send_once_then_hand_over(&send, &|| sends.get() >= 1, &note, ms(50)).is_ok());
+        assert_eq!((sends.get(), notes.get()), (1, 0));
+
+        // Already running: nothing is sent.
+        sends.set(0);
+        assert!(send_once_then_hand_over(&send, &|| true, &note, ms(10)).is_ok());
+        assert_eq!(sends.get(), 0);
+    }
+
+    #[test]
+    fn update_requests_exist_only_where_a_launcher_can_be_asked() {
+        let url = |u: &str| LaunchSpec::Url { url: u.into() };
+        let steam = url("steam://rungameid/3478870");
+        assert_eq!(update_request(Source::Steam, "3478870", &steam), Some(url("steam://validate/3478870")));
+        // The id must be a plain app id: nothing else may reach the link.
+        assert_eq!(update_request(Source::Steam, "3478870/../x", &steam), None);
+        assert_eq!(update_request(Source::Steam, "", &steam), None);
+
+        let bnet = |arg: &str| LaunchSpec::Exe { path: PathBuf::from(r"C:\Battle.net\Battle.net.exe"), args: vec![arg.into()], cwd: None };
+        assert_eq!(update_request(Source::BattleNet, "zeus", &bnet("--exec=launch ZEUS")), Some(url("battlenet://ZEUS")));
+        // A game launched by its own exe (unknown product code) has no update link.
+        assert_eq!(update_request(Source::BattleNet, "x", &bnet("-launch")), None);
+        assert_eq!(update_request(Source::BattleNet, "x", &bnet("--exec=launch a&b")), None);
+        assert_eq!(update_request(Source::BattleNet, "x", &url("battlenet://Pro")), None);
+
+        // Launchers that only update on start.
+        for source in [Source::Epic, Source::Riot, Source::Ubisoft, Source::Gog, Source::Rockstar, Source::Xbox, Source::Standalone] {
+            assert_eq!(update_request(source, "1", &steam), None, "{source:?}");
+        }
     }
 
     #[test]

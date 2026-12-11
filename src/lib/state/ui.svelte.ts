@@ -1,5 +1,5 @@
-﻿// Transient UI state: toasts, the open menu, the open dialog and the
-// collapsible bars. Kept separate from library data.
+﻿// Transient UI state: toasts, the open menu, the open dialog, the view mode,
+// the open game page and the filter row. Kept separate from library data.
 
 import type { LucideIcon } from '@lucide/svelte';
 import type { Game, LaunchOutcome } from '$lib/types';
@@ -19,6 +19,8 @@ export interface MenuItem {
 	hint?: string;
 	disabled?: boolean;
 	danger?: boolean;
+	/** Set for a choice in a group (rendered as menuitemradio). */
+	checked?: boolean;
 	onSelect: () => void;
 }
 export interface MenuSeparator {
@@ -31,6 +33,8 @@ export interface MenuState {
 	y: number;
 	label: string;
 	items: MenuEntry[];
+	/** Top of the anchoring element: the menu opens above it when it doesn't fit below. */
+	anchorTop?: number;
 	/** Where focus goes back to when the menu closes. */
 	opener: HTMLElement | null;
 }
@@ -47,14 +51,46 @@ export type DialogState =
 	| { kind: 'account'; game: Game; outcome: Extract<LaunchOutcome, { kind: 'accountMismatch' }> }
 	| { kind: 'pickAccount'; game: Game }
 	| { kind: 'update' }
-	| { kind: 'epicPlaytime' };
+	| { kind: 'epicPlaytime' }
+	| { kind: 'bugReport' }
+	| { kind: 'rateApp' };
+
+export type ViewMode = 'grid' | 'list';
+export type PageTab = 'play' | 'details' | 'artwork' | 'manage';
+
+const VIEW_KEY = 'gleam.view';
+const FILTERS_KEY = 'gleam.filtersShown';
+
+function readStorage(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function writeStorage(key: string, value: string) {
+	try {
+		localStorage.setItem(key, value);
+	} catch {
+		/* storage unavailable: the choice just isn't remembered */
+	}
+}
 
 class UiStore {
 	toasts = $state<Toast[]>([]);
 	menu = $state<MenuState | null>(null);
 	dialog = $state<DialogState | null>(null);
-	searchOpen = $state(false);
-	filterOpen = $state(false);
+	/** Grid of covers or the list with the game page beside it. */
+	view = $state<ViewMode>(readStorage(VIEW_KEY) === 'list' ? 'list' : 'grid');
+	/** Whether the filter row under the top bar is shown. */
+	filtersShown = $state(readStorage(FILTERS_KEY) !== '0');
+	/** The game whose full-window page is open (grid view), or null. */
+	pageId = $state<string | null>(null);
+	/** The tab shown on game pages. */
+	pageTab = $state<PageTab>('play');
+	/** Bumped to ask the search field to take focus. */
+	searchFocus = $state(0);
 	#nextToast = 1;
 
 	/** `ms` overrides how long the toast stays (longer text needs longer). */
@@ -90,6 +126,36 @@ class UiStore {
 
 	closeDialog() {
 		this.dialog = null;
+	}
+
+	setView(view: ViewMode) {
+		this.view = view;
+		this.pageId = null;
+		writeStorage(VIEW_KEY, view);
+	}
+
+	setFiltersShown(shown: boolean) {
+		this.filtersShown = shown;
+		writeStorage(FILTERS_KEY, shown ? '1' : '0');
+	}
+
+	/** Opens a game's full-window page (grid view). */
+	openPage(id: string) {
+		this.menu = null;
+		this.pageTab = 'play';
+		this.pageId = id;
+	}
+
+	/** Closes the full-window page; focus goes back to the game's tile. */
+	closePage() {
+		const id = this.pageId;
+		this.pageId = null;
+		if (!id) return;
+		queueMicrotask(() =>
+			requestAnimationFrame(() => {
+				document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)?.focus({ preventScroll: false });
+			})
+		);
 	}
 }
 

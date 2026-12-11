@@ -36,7 +36,7 @@
 			const target =
 				returnTo && returnTo.isConnected && returnTo !== document.body
 					? returnTo
-					: document.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+					: document.querySelector<HTMLElement>('[role="option"][aria-selected="true"], [data-tile][tabindex="0"]');
 			target?.focus({ preventScroll: true });
 		};
 	});
@@ -64,7 +64,7 @@
 				{#if subtitle}<p id="{uid}-sub" class="sub">{subtitle}</p>{/if}
 			</div>
 			<button type="button" class="icon-btn" aria-label="Close" onclick={onclose}>
-				<X size={17} aria-hidden="true" />
+				<X size={16} aria-hidden="true" />
 			</button>
 		</header>
 		<div class="body">
@@ -84,69 +84,58 @@
 		max-height: calc(100vh - 48px);
 		padding: 0;
 		border: 0;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: transparent;
-		color: var(--text-1);
+		color: var(--text);
 		overflow: visible;
 	}
 	dialog::backdrop {
-		background: rgb(4 6 14 / 0.62);
-		backdrop-filter: blur(3px);
+		background: rgb(6 5 12 / 0.66);
 	}
 	dialog[open] {
 		animation: pop var(--dur-med) var(--ease-out);
 	}
-	dialog[open]::backdrop {
-		animation: fade var(--dur-med) ease-out;
-	}
 	@keyframes pop {
 		from {
 			opacity: 0;
-			transform: translateY(8px) scale(0.985);
-		}
-	}
-	@keyframes fade {
-		from {
-			opacity: 0;
+			transform: translateY(6px);
 		}
 	}
 	.panel {
 		display: flex;
 		flex-direction: column;
 		max-height: calc(100vh - 48px);
-		border-radius: 16px;
-		background:
-			radial-gradient(ellipse 70% 60% at 100% 0%, rgb(255 160 100 / 0.07), transparent 60%),
-			linear-gradient(180deg, var(--bg-2), var(--bg-1));
+		border-radius: var(--r-lg);
+		border: 1px solid var(--line-2);
+		background: var(--panel);
 		box-shadow: var(--shadow-pop);
 		overflow: hidden;
 	}
 	header {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--sp-3);
-		padding: 18px 16px 6px 22px;
+		gap: 12px;
+		padding: 14px 12px 4px 20px;
 	}
 	.titles {
 		flex: 1;
 		min-width: 0;
+		padding-top: 4px;
 	}
 	h2 {
 		margin: 0;
 		font-family: var(--font-display);
-		font-size: 22px;
-		font-weight: 600;
-		line-height: 1.25;
-		letter-spacing: -0.01em;
+		font-size: 17px;
+		font-weight: 650;
+		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}
 	.sub {
-		margin: 4px 0 0;
-		color: var(--text-2);
-		font-size: var(--text-md);
+		margin: 3px 0 0;
+		color: var(--mute);
 	}
 	.body {
-		padding: 10px 22px 18px;
+		padding: 10px 20px 18px;
 		overflow-y: auto;
 		min-height: 0;
 	}
@@ -154,9 +143,9 @@
 		display: flex;
 		justify-content: flex-end;
 		align-items: center;
-		gap: var(--sp-2);
-		padding: 14px 22px;
+		gap: 8px;
+		padding: 12px 20px;
 		border-top: 1px solid var(--line);
-		background: rgb(0 0 0 / 0.15);
+		background: var(--bg);
 	}
 </style>
